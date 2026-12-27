@@ -21,6 +21,8 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { i18nDict, type I18nText } from '../src/i18n.js'
+import { claudeTexts } from '../src/backends/claude/text.js'
+import { codexTexts } from '../src/backends/codex/text.js'
 import { acpTexts } from '../src/backends/acp/text.js'
 import { PLATFORM_TEXT, type PlatformTextKey } from '../src/backends/shared/platform-text.js'
 import { SPINNER_VERBS } from '../src/terminal-utils/spinnerVerbs.js'
@@ -28,6 +30,8 @@ import { SPINNER_VERBS } from '../src/terminal-utils/spinnerVerbs.js'
 /** Dictionaries a backend carries itself (B-3, B-5), audited with the same
  *  rules minus the dead-key one (see the section at the end). */
 const BACKEND_TEXT_MODULES: readonly { readonly module: string; readonly dict: Readonly<Record<string, { readonly zh?: I18nText; readonly en?: I18nText }>> }[] = [
+  { module: 'src/backends/claude/text.ts', dict: claudeTexts },
+  { module: 'src/backends/codex/text.ts', dict: codexTexts },
   { module: 'src/backends/acp/text.ts', dict: acpTexts },
 ]
 
@@ -167,7 +171,18 @@ const PLATFORM_TEXT_CONSUMERS: readonly {
   readonly module: string
   readonly dict: Readonly<Record<string, { readonly zh?: I18nText; readonly en?: I18nText }>>
   readonly keys: readonly PlatformTextKey[]
-}[] = []
+}[] = [
+  {
+    module: 'src/backends/claude/text.ts',
+    dict: claudeTexts,
+    keys: ['doctor-unknown', 'rewind-first-message', 'rename-failed', 'rename-usage', 'status-rate-limit-five-hour', 'status-rate-limit-seven-day'],
+  },
+  {
+    module: 'src/backends/codex/text.ts',
+    dict: codexTexts,
+    keys: ['capability-failed', 'status-rate-limit-five-hour', 'status-rate-limit-seven-day', 'doctor-unknown', 'effort-invalid', 'tool-name-bash', 'tool-name-edit'],
+  },
+]
 
 const platformKeys = Object.keys(PLATFORM_TEXT) as PlatformTextKey[]
 for (const key of platformKeys) {

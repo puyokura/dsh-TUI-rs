@@ -25,6 +25,7 @@ import {
 import { awaitBundledPresetsReady, registerBundledPresets } from '../src/dsh-adapter/bundled-presets.js'
 import { resolvePersistedSessionMetadata } from '../src/dsh-adapter/presets.js'
 import { createChannel } from '../src/dsh-adapter/channel.js'
+import { spawnablePath } from '../src/backends/codex/rpc/binary.js'
 import { settled } from './lib/term-test.mjs'
 
 let passed = 0
@@ -400,7 +401,7 @@ try {
     }
   }
 
-  // ── 7. Integration regression: cordis.patch.yml self-entry
+  // ── 7. Integration regressions: cordis.patch.yml self-entry & codex .exe read
   {
     // 7a. Ensure `dsh-tui-webserver`'s `disabled` expression does NOT touch its own `.disabled` getter
     // when iterating `ctx.loader.entries()` (regression for RangeError infinite recursion).
@@ -431,6 +432,11 @@ try {
     check('dsh-tui-webserver disabled expression never recurses into its own entry.disabled',
       selfReads === 1 && typeof disabledResult === 'boolean', { selfReads, disabledResult })
 
+    // 7b. Ensure spawnablePath never reads a `.exe` binary (guards against 300MB+ codex.exe main-thread freeze).
+    const fakeExe = join(root, 'codex.exe')
+    writeFileSync(fakeExe, 'MZ\x90\x00')
+    check('codex spawnablePath skips reading .exe native binaries',
+      spawnablePath(fakeExe) === fakeExe)
   }
 
   console.log(`\nverify-startup-perf-compose: ${passed} checks passed`)

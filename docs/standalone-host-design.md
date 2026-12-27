@@ -20,7 +20,7 @@ Claude 内核也要白等 dsh-base；`DSH_TUI_HOST_ENTRY=0` 仍可退回该链�
 - **父进程 + IPC 交接 / worker 隔离**：启动屏必须是同一棵已挂载的树、零可见切换，跨进程桥接把
   每个 `ChannelUi` 端口都变成 IPC 协议，维护成本比手写镜像更高（预载方案中做过并回滚）。
 
-方案 B 的前提是多后端重构（#1312、#1313、#1322、#1323）之后：`src/agent/`、`src/backends/acp/`
+方案 B 的前提是多后端重构（#1312、#1313、#1322、#1323）之后：`src/agent/`、`src/backends/claude/`
 不 import Cordis，channel 核心后端中立（DSH 专属部分由 `channel/extensions.ts` 按 `native.dsh`
 挂载），`tui*` 服务全由本包自己的行提供，`@deepseek-ai/dsh/profile-boot` 提供稳定的嵌入入口。
 

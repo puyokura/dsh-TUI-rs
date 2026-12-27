@@ -250,7 +250,7 @@ const dict = {
   'mcp-reconnected': { zh: '已重新连接 MCP 服务器 {{name}}', en: 'Reconnected the MCP server {{name}}' },
   'mcp-enabled': { zh: '已开启 MCP 服务器 {{name}}', en: 'Enabled the MCP server {{name}}' },
   'mcp-disabled': { zh: '已关闭 MCP 服务器 {{name}}', en: 'Disabled the MCP server {{name}}' },
-  'backend-mcp-needs-auth': { zh: '需要授权的服务器请在终端运行对应 CLI 后用 /mcp 完成', en: 'For servers that need auth, finish it with /mcp in an interactive backend CLI' },
+  'backend-mcp-needs-auth': { zh: '需要授权的服务器请在终端运行 claude 后用 /mcp 完成', en: 'For servers that need auth, finish it with /mcp in an interactive `claude`' },
   'context-tokens': { zh: '{{n}} tokens', en: '{{n}} tokens' },
   'status-rate-limit': { zh: '订阅用量 {{usage}}', en: 'Subscription usage {{usage}}' },
   'interrupt-failed': { zh: '打断请求失败：排队消息没有撤回，仍会在下一回合发送；已取消暂存，避免重复发送', en: 'The interrupt request failed: the queued messages were not withdrawn and will still run next turn; they are no longer held, so nothing is sent twice' },
@@ -1221,7 +1221,10 @@ const dict = {
   'tool-name-team-interrupt': { zh: '中断成员', en: 'Interrupt' },
   'tool-name-team-task': { zh: '任务板', en: 'Tasks' },
   'tool-name-web_search': { zh: '联网搜索', en: 'WebSearch' },
+  'tool-name-multiedit': { zh: '多处编辑', en: 'MultiEdit' },
+  'tool-name-notebookedit': { zh: '笔记本编辑', en: 'NotebookEdit' },
   'tool-name-webfetch': { zh: '网页抓取', en: 'WebFetch' },
+  'tool-name-skill': { zh: '技能', en: 'Skill' },
   // 正文错误行与运行中占位（区别于上面 tooltip 的短促小写风格）：
   'tool-exit-code': { zh: '退出码 {{code}}', en: 'Exit code {{code}}' },
   'tool-killed-signal': { zh: '被信号 {{name}} 终止', en: 'Killed by signal {{name}}' },
@@ -2519,10 +2522,12 @@ const dict = {
   'cmd-desc-panel': { zh: '侧栏面板：开关 / 聚焦 / 缩放 / 切换', en: 'Side panel: toggle / focus / zoom / switch' },
   'cmd-desc-kernel': { zh: '选择或直切内核（/kernel [id]，切换后重启进入）', en: 'Choose or switch the kernel (/kernel [id], restarts into it)' },
   'cmd-desc-dsh': { zh: '切换到 DSH 内核（重启进入新会话）' },
+  'cmd-desc-codex': { zh: '切换到 Codex 内核（重启进入新会话）' },
+  'cmd-desc-claude': { zh: '切换到 Claude 内核（重启进入新会话）' },
   'cmd-desc-acp': { zh: '选择或切换 ACP 内核（/acp [agy|opencode|gemini|qwen|pi|id]）', en: 'Open ACP kernels or switch directly (/acp [agy|opencode|gemini|qwen|pi|id])' },
   'cmd-desc-agy': { zh: '切换到 Antigravity (ACP) 内核（重启进入新会话）', en: 'Switch to the Antigravity (ACP) kernel (restarts into a new session)' },
   'cmd-desc-pi': { zh: '切换到 Pi (ACP) 内核（重启进入新会话）', en: 'Switch to the Pi (ACP) kernel (restarts into a new session)' },
-  'cmd-desc-channel': { zh: '渠道档案：切换 / 导入 / 查看映射', en: 'Channel profiles: switch / import / view mappings' },
+  'cmd-desc-channel': { zh: '渠道档案：切换 / 导入 / 查看映射（Claude）', en: 'Channel profiles: switch / import / view mappings (Claude)' },
   // Side panel（侧栏）
   'panel-title-todo': { zh: '待办', en: 'Todo' },
   'panel-title-jobs': { zh: '任务', en: 'Jobs' },
@@ -2942,7 +2947,7 @@ const dict = {
   'launchpad-action-continue-titled': { zh: '继续「{{title}}」', en: 'Continue "{{title}}"' },
   'launchpad-action-sessions-workspace': { zh: '会话与工作区', en: 'Sessions & workspaces' },
   'launchpad-action-settings': { zh: '设置', en: 'Settings' },
-  // 内核入口；{{name}} 是品牌名（DSH / ACP），不翻译。
+  // 内核入口；{{name}} 是品牌名（DSH / Claude），不翻译。
   'launchpad-action-backend': { zh: '内核', en: 'Kernel' },
   'launchpad-action-backend-named': { zh: '内核 · {{name}}', en: 'Kernel · {{name}}' },
   'launchpad-action-help': { zh: '帮助', en: 'Help' },
@@ -2955,6 +2960,8 @@ const dict = {
   // `label.kind: 'key'`）。插件后端的名字是外部字面量：原样渲染、不进本字典、
   // 不过 t()（P0 D2，见 components/KernelPicker.tsx）。
   'kernel-label-dsh': { zh: 'DeepSeek Harness', en: 'DeepSeek Harness' },
+  'kernel-label-claude': { zh: 'Claude Agent', en: 'Claude Agent' },
+  'kernel-label-codex': { zh: 'Codex', en: 'Codex' },
   'kernel-login-in-session': { zh: '未登录', en: 'Not signed in' },
   'kernel-status-ready': { zh: '已就绪', en: 'Ready' },
   'kernel-status-needs-login': { zh: '未登录（启动后 /login）', en: 'Not signed in (/login after start)' },
@@ -3044,7 +3051,7 @@ const dict = {
     en: 'This launch has no dsh profile (source checkout or --config start), so there is no install directory; launch via dsh --profile and retry.',
   },
   'sdk-install-exit-hint': { zh: 'Esc 返回', en: 'Esc back' },
-  // 渠道档案（/channel，声明 channels 能力的后端）：选择器、动作行、切换/导入反馈、映射明细。
+  // 渠道档案（/channel，仅 Claude 内核）：选择器、动作行、切换/导入反馈、映射明细。
   'channel-picker-title': { zh: '渠道档案', en: 'Channel profiles' },
   'channel-empty-hint': {
     zh: '还没有渠道：从 settings.json 导入一个，或直接编辑 channels.json（路径见「查看映射」）。',
@@ -3068,8 +3075,8 @@ const dict = {
   'channel-map-tiers-none': { zh: '档位规则（tiers）：无', en: 'Tier rules (tiers): none' },
   'channel-map-row': { zh: '{{from}} → {{to}}', en: '{{from}} → {{to}}' },
   'channel-map-file-hint': {
-    zh: '编辑后端的 channels.json 可增删映射，改动会立即反映到模型显示。',
-    en: 'Edit the backend channels.json to change mappings; the model display follows the changes right away.',
+    zh: '编辑 ~/.dsh-tui/backends/claude/channels.json 可增删映射，改动会立即反映到模型显示。',
+    en: 'Edit ~/.dsh-tui/backends/claude/channels.json to change mappings; the model display follows the changes right away.',
   },
   // 渠道连接（baseUrl / token / 渠道自带的环境变量）：选择器行、切换重启与
   // 新增/管理向导。

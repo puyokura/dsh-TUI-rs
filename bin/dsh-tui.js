@@ -84,10 +84,10 @@ const PROFILE = 'dsh-tui'
 // Consumer install contract (docs/getting-started), not the development pin.
 const MIN_INSTALL_PNPM_MAJOR = 10
 // Kept local so the launcher also works without compiled modules.
-/** 内置内核：只用于文案（"内置 dsh"）与 rescue/safe 提示。
+/** 内置内核：只用于文案（"内置 dsh / claude / codex"）与 rescue/safe 提示。
  *  **不是校验来源**——插件后端由各自 profile 提供，启动器看不到，所以
  *  `--backend` 只做 id 语法校验（P0 D1）。 */
-const BUILTIN_BACKEND_IDS = ['dsh']
+const BUILTIN_BACKEND_IDS = ['dsh', 'claude', 'codex']
 /** 后端 id 语法，与 src/agent/backend-manifest.ts 的 BACKEND_ID_PATTERN 同一规则
  *  （启动器要能在没有编译产物时工作，所以这里是副本；两边改动必须同步）。 */
 const BACKEND_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/
@@ -631,7 +631,7 @@ const MSG = {
       `Options:\n` +
       `  --resume [id]          Resume the last (or the given) session\n` +
       `  -c, --continue         Same as --resume\n` +
-      `  --backend <id>         Agent backend: dsh, built-in ACP presets\n` +
+      `  --backend <id>         Agent backend: dsh | claude | codex, built-in ACP presets\n` +
       `                         (acp-agy, acp-opencode, acp-gemini, acp-qwen, acp-pi),\n` +
       `                         custom ACP (~/.dsh-tui/acp-backends.json), or an installed plugin backend\n` +
       `                         (non-dsh backends: experimental)\n` +
@@ -655,7 +655,7 @@ const MSG = {
       `选项：\n` +
       `  --resume [id]          恢复上次（或指定 id 的）会话\n` +
       `  -c, --continue         同 --resume\n` +
-      `  --backend <id>         Agent 后端：dsh、内置 ACP 预设\n` +
+      `  --backend <id>         Agent 后端：dsh | claude | codex、内置 ACP 预设\n` +
       `                         （acp-agy, acp-opencode, acp-gemini, acp-qwen, acp-pi）、\n` +
       `                         自定义 ACP（~/.dsh-tui/acp-backends.json）或已安装的插件后端\n` +
       `                         （非 dsh 后端均为实验性）\n` +

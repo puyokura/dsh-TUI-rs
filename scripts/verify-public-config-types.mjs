@@ -4,7 +4,7 @@
  * 背景：#1380 曾把 `Config.backend` 声明成 branded 的 `KernelBackendId`
  * （`string & { readonly [validatedBackendId]: true }`，brand 用的是包内未导出的
  * `unique symbol`）。`Config` 经 `src/index.ts` 的 `export *` 就在已发布入口上，于是
- * 消费者原先合法的 `{ backend: 'acp-agy' }` 变成 TS2322——连 `'dsh'` / `'acp-agy'` 也编译
+ * 消费者原先合法的 `{ backend: 'codex' }` 变成 TS2322——连 `'dsh'` / `'claude'` 也编译
  * 不过。品牌本身没错，它是用来挡住**未校验**的字符串进入 session ref 与
  * `~/.dsh-tui/backends/<id>/` 路径的；错的是把它放在了**输入**面上。
  *
@@ -31,8 +31,8 @@ const fixture = `import type { Config } from '${entry}'
 
 // 既有的配置写法必须继续编译：内置后端是普通字符串字面量。
 export const dsh: Config = { backend: 'dsh' }
-export const agy: Config = { backend: 'acp-agy' }
-export const gemini: Config = { backend: 'acp-gemini' }
+export const claude: Config = { backend: 'claude' }
+export const codex: Config = { backend: 'codex' }
 // 插件后端的 id 同样是普通字符串：它在 schema 与 boot 两处过门，不靠类型挡。
 export const plugin: Config = { backend: 'acme-agent' }
 // 上面几条要是被 brand 挡住就会报 TS2322；反过来，类型也不能松成 any——
@@ -128,7 +128,7 @@ for (const file of ['public-config.ts', 'public-backend.ts']) {
     process.exit(1)
   }
 }
-console.log('PASS: Config.backend accepts dsh / acp-agy / acp-gemini / a plugin id, and still rejects a non-string')
+console.log('PASS: Config.backend accepts dsh / claude / codex / a plugin id, and still rejects a non-string')
 console.log('PASS: a third-party Backend declaration, its validator and the admission are writable from the published entry alone')
 console.log('\nverify-public-config-types OK (2 checks)')
 process.exit(0)

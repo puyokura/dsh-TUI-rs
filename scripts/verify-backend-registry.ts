@@ -77,9 +77,9 @@ check('registry starts with dsh and carries every built-in exactly once (parity 
   backendIds[0] === 'dsh' && BUILTIN_BACKEND_IDS.every(id => backendIds.includes(id))
     && new Set(backendIds).size === backendIds.length, backendIds)
 check('every registered id passed the syntax gate, and getBackend agrees',
-  backends.every(entry => isBackendIdSyntax(entry.id)) && getBackend('acp-agy')?.id === 'acp-agy' && getBackend('nope') === undefined)
+  backends.every(entry => isBackendIdSyntax(entry.id)) && getBackend('codex')?.id === 'codex' && getBackend('nope') === undefined)
 check('backendLabel names the manifest, and an unknown id stays itself',
-  backendLabel('acp-agy') === 'Antigravity' && backendLabel('acme-agent') === 'acme-agent')
+  backendLabel('claude') === 'Claude' && backendLabel('acme-agent') === 'acme-agent')
 
 const manifestFiles = readdirSync(join(ROOT, 'src', 'backends'), { withFileTypes: true })
   .filter(entry => entry.isDirectory() && existsSync(join(ROOT, 'src', 'backends', entry.name, 'manifest.ts')))
@@ -117,10 +117,10 @@ for (const { name, manifest, multiple } of declarations) {
       // nothing at runtime could report it.
       && getBackend(manifest.id)?.installable === (manifest.install !== undefined))
 }
-check('no in-tree backend declares a native channel (P0 §6)',
-  builtinBackends.every(entry => entry.manifest.nativeKey === undefined))
-check('no in-tree backend declares an install recipe',
-  builtinBackends.every(entry => entry.manifest.install === undefined && entry.installable === false))
+check('neither in-tree backend declares a native channel (P0 §6) — claude never did, codex stopped in B-5',
+  getBackend('claude')?.manifest.nativeKey === undefined && getBackend('codex')?.manifest.nativeKey === undefined)
+check('the install wizard target comes from the manifest that declares it',
+  getBackend('claude')?.manifest.install?.version === (await import('../src/backends/claude/contract.js')).VALIDATED_SDK_VERSION)
 
 // ── 2. Registration guards ─────────────────────────────────────────────────────
 const fakeManifest = (overrides: Partial<BackendManifest> = {}): BackendManifest =>
@@ -135,7 +135,7 @@ const neverBackend = fakeBackend('acme-contribution')
 check('a duplicate id is refused',
   throws(() => registerBackend({ manifest: fakeManifest({ id: 'dsh', inTree: true }) })))
 check('a plugin may not claim a built-in id',
-  throws(() => registerBackend({ manifest: fakeManifest({ id: 'dsh' }) })))
+  throws(() => registerBackend({ manifest: fakeManifest({ id: 'claude' }) })))
 check('a plugin may not use a host label key (it would read "DeepSeek Harness")',
   throws(() => registerBackend({ manifest: fakeManifest({ label: { kind: 'key', key: 'kernel-label-dsh' } }) })))
 check('a plugin may not be always-available, nor declare a native channel',
@@ -168,7 +168,47 @@ check('an install recipe is refused without a non-empty executor, specifier and 
 // B-5 removed the declaration (the slot had no consumer), so its copy now registers
 // as declared. With the remaining condition neutralized both manifests register as
 // plugins with their install surface intact, which is what B-4 has to keep true.
-check('a non-inTree entry may declare the host\'s executor, and the wizard it opens is its own',
+{
+  const seed = (id: string): BackendManifest => {
+    const manifest = getBackend(id)?.manifest
+    assert.ok(manifest !== undefined, `${id} must be seeded`)
+    return manifest
+  }
+  const claude = seed('claude')
+  const codex = seed('codex')
+  const asPlugin = (manifest: BackendManifest, id: string, overrides: Partial<BackendManifest> = {}): BackendManifest =>
+    ({ ...manifest, id, inTree: false, label: { kind: 'literal', text: manifest.shortLabel }, ...overrides })
+
+  check('flip: claude\'s host label key is the first red — a plugin may not wear a first-party name',
+    throws(() => registerBackend({ manifest: asPlugin(claude, 'claude-flip-label', { label: claude.label }) })))
+  check('flip: the real codex manifest has no native channel left to neutralize (B-5) — its copy registers as declared',
+    (() => {
+      registerBackend({ manifest: asPlugin(codex, 'codex-flip-native') })
+      return getBackend('codex-flip-native')?.admission.decision !== 'rejected'
+    })())
+  check('flip: an invented nativeKey on a non-in-tree manifest is still refused — native channels stay first-party',
+    throws(() => registerBackend({ manifest: asPlugin(codex, 'codex-flip-nativekey', { nativeKey: 'codex' }) })))
+  check('flip: with the label a literal and its vendor rule dropped, the real claude manifest registers as a plugin — same recipe, its own wizard',
+    (() => {
+      registerBackend({ manifest: asPlugin(claude, 'claude-flip', { vendorPackages: [] }) })
+      const entry = getBackend('claude-flip')
+      const surface = installSurfaceFor('claude-flip')
+      return entry?.installable === true
+        && JSON.stringify(entry.manifest.install) === JSON.stringify(claude.install)
+        && surface?.specifier === claude.install?.specifier && surface.version === claude.install?.version
+        && entry.admission.decision !== 'rejected'
+    })())
+  check('flip: the real codex manifest registers as a plugin with no install surface (nothing to add, the user\'s own binary)',
+    (() => {
+      registerBackend({ manifest: asPlugin(codex, 'codex-flip') })
+      const entry = getBackend('codex-flip')
+      return entry?.manifest.install === undefined && entry.installable === false
+        && installSurfaceFor('codex-flip') === undefined
+        && entry.admission.decision !== 'rejected'
+    })())
+}
+
+check('a non-inTree entry may declare the host\'s executor, and the wizard it opens is its own (not Claude\'s)',
   (() => {
     registerBackend({
       manifest: fakeManifest({ id: 'acme-install', install: { executor: PNPM_PROFILE_ADD, specifier: '@acme/agent-sdk@2.0.0', version: '2.0.0' } }),
@@ -177,9 +217,9 @@ check('a non-inTree entry may declare the host\'s executor, and the wizard it op
     return getBackend('acme-install')?.installable === true
       && surface?.executor === PNPM_PROFILE_ADD && surface.specifier === '@acme/agent-sdk@2.0.0' && surface.version === '2.0.0'
   })())
-check('an ACP preset stays a first-class registered row with no install surface',
-  getBackend('acp-agy')?.manifest.install === undefined && getBackend('acp-agy')?.installable === false
-    && installSurfaceFor('acp-agy') === undefined)
+check('codex-style "no install surface" stays a first-class registered row: absent recipe, not installable, no surface',
+  getBackend('codex')?.manifest.install === undefined && getBackend('codex')?.installable === false
+    && installSurfaceFor('codex') === undefined)
 check('an executor this host does not implement registers as "no install surface" — no throw, no wizard, recipe kept',
   (() => {
     registerBackend({
@@ -248,14 +288,14 @@ check('syntax passes it, membership does not',
 // so an id whose bundle registers during `apply` survives, and the boot applies
 // this gate after that assembly (pinned by verify-backend-config.ts).
 check('the membership parse reads an unregistered value as "not configured", and normalizes case/blanks',
-  normalizeBackendChoice(UNINSTALLED) === undefined && normalizeBackendChoice(' Acp-Agy ') === 'acp-agy')
+  normalizeBackendChoice(UNINSTALLED) === undefined && normalizeBackendChoice(' Codex ') === 'codex')
 check('handoff env: an unregistered value is ignored, the memory still wins',
-  resolveRememberedBackend({ handoff: parseBackendChoice(UNINSTALLED), memory: 'acp-agy' }) === 'acp-agy')
+  resolveRememberedBackend({ handoff: parseBackendChoice(UNINSTALLED), memory: 'claude' }) === 'claude')
 check('DSH_TUI_BACKEND without the registry predicate is the old priority chain (regression scripts rely on it)',
-  resolveRememberedBackend({ envRaw: UNINSTALLED, memory: 'acp-agy' }) === UNINSTALLED)
+  resolveRememberedBackend({ envRaw: UNINSTALLED, memory: 'claude' }) === UNINSTALLED)
 check('DSH_TUI_BACKEND with the registry predicate: dsh, never the memory, never a crash',
-  resolveRememberedBackend({ envRaw: UNINSTALLED, envKnown: isRegisteredBackend, memory: 'acp-agy' }) === 'dsh'
-    && resolveRememberedBackend({ envRaw: ' Bad Id ', envKnown: isRegisteredBackend, memory: 'acp-agy' }) === 'dsh')
+  resolveRememberedBackend({ envRaw: UNINSTALLED, envKnown: isRegisteredBackend, memory: 'claude' }) === 'dsh'
+    && resolveRememberedBackend({ envRaw: ' Bad Id ', envKnown: isRegisteredBackend, memory: 'claude' }) === 'dsh')
 // The hard failure stays reserved for "registered but cannot open" (D1): an
 // unregistered id must never get there, and loadBackend says so if one ever does.
 await assert.rejects(async () => loadBackend(UNINSTALLED as never), /is not registered/)
@@ -294,7 +334,7 @@ check('and opens a backend in exactly one place, inside the "not dsh" branch (D1
   const to = binSource.indexOf('\n', binSource.indexOf('const isBackendIdSyntax = '))
   if (from < 0 || to < 0) throw new Error('bin backend id rule not found')
   const launcherRule = new vm.Script(`${binSource.slice(from, to)}\nisBackendIdSyntax`).runInNewContext()
-  const samples = ['dsh', 'acp-agy', 'acme-agent', 'a', '0', 'x'.repeat(32), 'x'.repeat(33), 'Acme', 'has:colon', '..', 'a/b', '', 'a_b', 'ä']
+  const samples = ['dsh', 'codex', 'acme-agent', 'a', '0', 'x'.repeat(32), 'x'.repeat(33), 'Acme', 'has:colon', '..', 'a/b', '', 'a_b', 'ä']
   check('launcher mirror: identical verdicts to src/agent/backend-manifest.ts on a sample matrix',
     samples.every(sample => launcherRule(sample) === isBackendIdSyntax(sample)),
     samples.map(sample => `${JSON.stringify(sample)}=${launcherRule(sample)}`).join(' '))
@@ -487,15 +527,17 @@ check('and opens a backend in exactly one place, inside the "not dsh" branch (D1
   /** One violating import per rule family, at the worst possible place. */
   const probes: readonly { readonly name: string; readonly file: string; readonly source: string }[] = [
     { name: '@deepseek-ai/* off dsh-adapter', file: 'src/agent/probe.ts', source: "import Schema from '@deepseek-ai/schemastery'\nexport const s = Schema\n" },
+    { name: '@anthropic-ai/* off backends/claude', file: 'src/screens/probe.ts', source: "import sdk from '@anthropic-ai/claude-agent-sdk'\nexport const s = sdk\n" },
     { name: '@agentclientprotocol/* off backends/acp', file: 'src/agent/probe.ts', source: "import acp from '@agentclientprotocol/sdk'\nexport const s = acp\n" },
     { name: '@dsh-std/* off adapter/standard + dsh-adapter', file: 'src/agent/probe.ts', source: "import core from '@dsh-std/core'\nexport const s = core\n" },
     { name: 'native.dsh outside dsh-adapter', file: 'src/agent/probe.ts', source: 'export const read = (session: { capabilities: { native: Record<string, unknown> } }): unknown => session.capabilities.native.dsh\n' },
+    { name: 'native.codex outside backends/codex', file: 'src/agent/probe.ts', source: 'export const read = (session: { capabilities: { native: Record<string, unknown> } }): unknown => session.capabilities.native.codex\n' },
     // The island rule (B-3): a concrete backend reaches into host internals. The
     // three probes are the shapes that matter — the host dictionary (D2), the
     // host's own utils, and a type-only import (types are part of the surface).
-    { name: 'a backend reads the host dictionary', file: 'src/backends/acp/probe.ts', source: "import { t } from '../../i18n.js'\nexport const s = t('claude-sdk-missing')\n" },
-    { name: 'a backend reads a host util', file: 'src/backends/acp/probe.ts', source: "import { DATA_DIR } from '../../utils/paths.js'\nexport const s = DATA_DIR\n" },
-    { name: 'a backend takes a host type', file: 'src/backends/acp/probe.ts', source: "import type { I18nKey } from '../../i18n.js'\nexport type S = I18nKey\n" },
+    { name: 'a backend reads the host dictionary', file: 'src/backends/claude/probe.ts', source: "import { t } from '../../i18n.js'\nexport const s = t('claude-sdk-missing')\n" },
+    { name: 'a backend reads a host util', file: 'src/backends/claude/probe.ts', source: "import { DATA_DIR } from '../../utils/paths.js'\nexport const s = DATA_DIR\n" },
+    { name: 'a backend takes a host type', file: 'src/backends/claude/probe.ts', source: "import type { I18nKey } from '../../i18n.js'\nexport type S = I18nKey\n" },
     // The seam's own rule (C-2): `src/backends/shared/` sits *below* every backend, so
     // it may not read the host dictionary either — otherwise a backend would reach the
     // host's copy through a module the island rule above never looks at (the boundary
@@ -516,12 +558,12 @@ check('and opens a backend in exactly one place, inside the "not dsh" branch (D1
   }
   // The equivalence trap of §6: a manifest that invents a native rule must not be
   // able to relax the gate — the snapshot comparison catches it before the scan.
-  const manifestFile = join(tree, 'src', 'backends', 'acp', 'manifest.ts')
-  writeFileSync(manifestFile, readFileSync(manifestFile, 'utf8').replace("  id: `acp-${spec.key}`,", "  id: `acp-${spec.key}`,\n  nativeKey: 'acp',"))
+  const manifestFile = join(tree, 'src', 'backends', 'claude', 'manifest.ts')
+  writeFileSync(manifestFile, readFileSync(manifestFile, 'utf8').replace("  backendExport: 'claudeBackend',", "  backendExport: 'claudeBackend',\n  nativeKey: 'claude',"))
   const widened = runGate()
-  check('bad baseline is red: a manifest may not invent a native rule (derivation snapshot)',
+  check('bad baseline is red: a manifest may not invent native.claude (derivation snapshot)',
     widened.status !== 0 && widened.stderr.includes('native'), widened.stderr.trim().split('\n').slice(0, 4).join(' '))
-  writeFileSync(manifestFile, readFileSync(join(ROOT, 'src', 'backends', 'acp', 'manifest.ts'), 'utf8'))
+  writeFileSync(manifestFile, readFileSync(join(ROOT, 'src', 'backends', 'claude', 'manifest.ts'), 'utf8'))
   const restored = runGate()
   check('restoring the manifest restores the gate', restored.status === 0, restored.stderr.trim().split('\n').slice(0, 3).join(' '))
 

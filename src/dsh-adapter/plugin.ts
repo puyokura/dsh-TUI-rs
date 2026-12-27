@@ -3451,7 +3451,8 @@ export async function apply(ctx: Context, runtimeConfig: RuntimeConfig<Config>, 
    *  The caller supplies the notice. */
   const restartFreshSession = (notice: string): void => {
     if (exited || restartRequested || backendSwitchRequested !== undefined) return
-    backendSwitchRequested = backendChoice
+    if (backendChoice === 'codex') restartRequested = true
+    else backendSwitchRequested = backendChoice
     logRestartEvent('command: channel connection switch accepted', { backend: backendChoice })
     notifyChannel(notice)
     handleExit()

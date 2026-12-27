@@ -3,6 +3,7 @@
  *
  *   vendor package            may only be imported from
  *   @deepseek-ai/*            src/dsh-adapter/**
+ *   @anthropic-ai/*           src/backends/claude/**        (derived from its manifest)
  *   @agentclientprotocol/*    src/backends/acp/**
  *   @dsh-std/*                src/adapter/standard/**, src/dsh-adapter/**
  *
@@ -119,6 +120,7 @@ const BUILTIN_VENDOR_RULES: readonly VendorRule[] = [
  *  to change this snapshot — and ADAPTER.md — on purpose. */
 const EXPECTED_VENDOR_RULES: readonly { readonly label: string; readonly allowedIn: readonly string[] }[] = [
   { label: '@deepseek-ai/*', allowedIn: ['dsh-adapter/'] },
+  { label: '@anthropic-ai/*', allowedIn: ['backends/claude/'] },
   { label: '@agentclientprotocol/*', allowedIn: ['backends/acp/'] },
   { label: '@dsh-std/*', allowedIn: ['adapter/standard/', 'dsh-adapter/'] },
 ]
@@ -126,9 +128,13 @@ const EXPECTED_NATIVE_RULES: readonly { readonly key: string; readonly allowedIn
   { key: 'dsh', allowedIn: 'dsh-adapter/' },
 ]
 
-/** Runtime imports a manifest may have. Every manifest must be pure data so the
- *  build-time index does not pull backend code into every boot (P0 §4.4). */
-const MANIFEST_IMPORT_ALLOWLIST: readonly { readonly from: string; readonly to: string }[] = []
+/** The one allowlisted runtime import a manifest may have: claude's SDK pin
+ *  (`VALIDATED_SDK_VERSION`, via contract.ts). Everything else in a manifest
+ *  must be types, or the build-time index would pull backend code into every
+ *  boot (P0 §4.4). */
+const MANIFEST_IMPORT_ALLOWLIST: readonly { readonly from: string; readonly to: string }[] = [
+  { from: 'backends/claude/manifest.ts', to: 'backends/claude/contract.ts' },
+]
 
 /** The host's own kernel channel: `native.dsh` is first-party by definition and
  *  has no manifest to declare it. */

@@ -1,6 +1,6 @@
 /**
  * Comprehensive offline verification for the unified CLI discovery engine and
- * `acp` detection paths and shared executable discovery.
+ * upgraded `claude` / `codex` / `acp` detection paths.
  *
  * Covers:
  *  - `splitPathEnv` (Windows quotes, empty/CWD exclusion, trailing slash, dedupe)
@@ -13,7 +13,7 @@
  *    negative directory listing cache)
  *  - `parseShimTarget` & `readPackageVersion` (%~dp0, $basedir, $PSScriptRoot, Join-Path,
  *    .cjs, runtime decoy rejection, npm/pnpm/Volta/vendor zero-process version extraction)
- *  - End-to-end `createAcpBackend` `detect()`
+ *  - End-to-end `claudeBackend`, `codexBackend`, and `createAcpBackend` `detect()`
  *    (process.execPath without node on PATH, needs-component, broken diagnostics,
  *    offPath provenance, quoted Windows absolute paths, executableOverride)
  *
@@ -43,6 +43,12 @@ import {
   splitPathEnv,
 } from '../src/backends/shared/cli-discovery.js'
 import { spawnCommand } from '../src/backends/shared/spawn-command.js'
+import { readClaudeVersion, resolveClaudeExecutable } from '../src/backends/claude/process.js'
+import { claudeBackend } from '../src/backends/claude/backend.js'
+import { codexBackend } from '../src/backends/codex/backend.js'
+import { MIN_CODEX_VERSION } from '../src/backends/codex/contract.js'
+import { detectCodex } from '../src/backends/codex/detect.js'
+import { resolveNpmShim } from '../src/backends/codex/rpc/binary.js'
 import { createAcpBackend } from '../src/backends/acp/backend.js'
 
 let passed = 0
@@ -101,6 +107,8 @@ try {
       'parseShimTarget',
       'inferExecutableSource',
       'spawnCommand',
+      'claudeBackend',
+      'codexBackend',
       'createAcpBackend',
     ] as const
     const missing = requiredExports.filter(name => typeof (entry as Record<string, unknown>)[name] !== 'function' && typeof (entry as Record<string, unknown>)[name] !== 'object')
@@ -485,6 +493,229 @@ try {
     const upgradedTarget = locateExecutable('myagent', { platform: 'win32', executableOverride: ovForwardSh })
     check('locateExecutable(win32): upgrades extensionless #! executableOverride to parseShimTarget .exe when no sibling exists',
       upgradedTarget?.executablePath === win32.normalize(ovRealExe), upgradedTarget)
+  }
+
+  // ── 7. Claude backend: process.execPath without global node + override + needs-component ──
+  {
+    const scriptDir = mkDir('claude-no-node-path')
+    const scriptEntry = join(scriptDir, 'claude-entry.cjs')
+    writeFileSync(scriptEntry, 'console.log("2.1.300 (Claude Code)")\n')
+    // Empty PATH proves readClaudeVersion uses process.execPath, NOT bare 'node'!
+    const version = await readClaudeVersion(scriptEntry, 'test', { PATH: '' })
+    check('Claude readClaudeVersion executes .cjs script via process.execPath even when PATH is empty',
+      version === '2.1.300', version)
+
+    const missingOverride = join(root, 'does-not-exist-claude.exe')
+    const hostBase = { cwd: root, locale: () => 'en' as const, debug: () => undefined, warn: () => undefined }
+    const brokenOverride = await claudeBackend.detect({ ...hostBase, executableOverride: missingOverride })
+    check('Claude detect(): missing executableOverride reports status=broken, cliFound=false, source=override',
+      brokenOverride.installed === false && brokenOverride.status === 'broken' && brokenOverride.cliFound === false
+      && brokenOverride.source === 'override' && brokenOverride.executablePath === missingOverride
+      && typeof brokenOverride.diagnostic === 'string' && brokenOverride.diagnostic.length > 0,
+      brokenOverride)
+
+    const resolvedOverride = await resolveClaudeExecutable({ HOME: root, USERPROFILE: root, PATH: '' }, { executableOverride: scriptEntry })
+    check('Claude resolveClaudeExecutable(): executableOverride resolves script entry with version and source=override',
+      resolvedOverride.path === scriptEntry && resolvedOverride.version === '2.1.300' && resolvedOverride.installSource === 'override',
+      resolvedOverride)
+
+    // SDK-missing branch with CLI found must report status='needs-component', cliFound=true, executablePath, source, offPath
+    const checkout = fileURLToPath(new URL('..', import.meta.url))
+    const nosdkRoot = mkDir('claude-nosdk-status')
+    cpSync(join(checkout, 'src'), join(nosdkRoot, 'src'), { recursive: true })
+    writeFileSync(join(nosdkRoot, 'package.json'), JSON.stringify({ type: 'module' }))
+    mkdirSync(join(nosdkRoot, 'node_modules'), { recursive: true })
+    symlinkSync(realpathSync(join(checkout, 'node_modules', 'yaml')), join(nosdkRoot, 'node_modules', 'yaml'), 'junction')
+    const fakeHome = mkDir('claude-nosdk-home')
+    const fakeNpm = mkDir('claude-nosdk-home', 'AppData', 'Roaming', 'npm')
+    const fakePkg = join(fakeNpm, 'node_modules', '@anthropic-ai', 'claude-code')
+    mkdirSync(fakePkg, { recursive: true })
+    const fakeCliJs = join(fakePkg, 'cli.js')
+    writeFileSync(fakeCliJs, 'console.log("2.1.310 (Claude Code)")\n')
+    if (win) {
+      writeFileSync(join(fakeNpm, 'claude.cmd'), '@echo off\r\n"%~dp0node_modules\\@anthropic-ai\\claude-code\\cli.js" %*\r\n')
+    } else {
+      const localBin = mkDir('claude-nosdk-home', '.local', 'bin')
+      const sh = join(localBin, 'claude')
+      writeFileSync(sh, `#!/bin/sh\nexec "${process.execPath}" "${fakeCliJs}" "$@"\n`)
+      chmodSync(sh, 0o755)
+    }
+    const probeFile = join(nosdkRoot, 'probe.mjs')
+    const backendUrl = pathToFileURL(join(nosdkRoot, 'src', 'backends', 'claude', 'index.ts')).href
+    writeFileSync(probeFile, [
+      `const { claudeBackend } = await import(${JSON.stringify(backendUrl)})`,
+      `const host = {`,
+      `  cwd: ${JSON.stringify(fakeHome)},`,
+      `  locale: () => 'en',`,
+      `  debug: () => undefined,`,
+      `  warn: () => undefined,`,
+      `  env: {`,
+      `    HOME: ${JSON.stringify(fakeHome)},`,
+      `    USERPROFILE: ${JSON.stringify(fakeHome)},`,
+      `    APPDATA: ${JSON.stringify(join(fakeHome, 'AppData', 'Roaming'))},`,
+      `    LOCALAPPDATA: ${JSON.stringify(join(fakeHome, 'AppData', 'Local'))},`,
+      `    PATH: '',`,
+      `    CLAUDE_CODE_EXECUTABLE: undefined,`,
+      `  },`,
+      `}`,
+      `const result = await claudeBackend.detect(host)`,
+      `console.log('@@CLAUDE@@' + JSON.stringify(result))`,
+    ].join('\n'))
+    const childOut = await new Promise<string>((resolve, reject) => {
+      execFile(process.execPath, ['--import', 'tsx/esm', probeFile], {
+        cwd: checkout,
+        timeout: 30_000,
+        killSignal: 'SIGKILL',
+        windowsHide: true,
+      }, (error, stdout, stderr) => {
+        if (error !== null) reject(new Error(`${error.message}\n${String(stderr)}`))
+        else resolve(String(stdout))
+      })
+    })
+    const marker = childOut.split(/\r?\n/u).find(l => l.startsWith('@@CLAUDE@@'))
+    const claudeResult = marker === undefined ? undefined : JSON.parse(marker.slice('@@CLAUDE@@'.length)) as Record<string, unknown>
+    check('Claude detect() without SDK + off-PATH CLI returns installed=false, status=needs-component, cliFound=true, version, executablePath, offPath=true',
+      claudeResult?.installed === false
+      && claudeResult?.status === 'needs-component'
+      && claudeResult?.cliFound === true
+      && claudeResult?.version === '2.1.310'
+      && claudeResult?.offPath === true
+      && typeof claudeResult?.executablePath === 'string'
+      && (win ? claudeResult?.source === 'npm' : claudeResult?.source === 'local-bin'),
+      claudeResult)
+  }
+
+  // ── 8. Codex backend: off-PATH readPackageVersion + broken diagnostic + override ──
+  {
+    const hostBase = { cwd: root, locale: () => 'en' as const, debug: () => undefined, warn: () => undefined }
+    const codexHome = mkDir('codex-fallback-home')
+    const codexAppData = mkDir('codex-fallback-home', 'AppData', 'Roaming')
+    const codexLocalAppData = mkDir('codex-fallback-home', 'AppData', 'Local')
+    const codexNpm = mkDir('codex-fallback-home', 'AppData', 'Roaming', 'npm')
+    const codexPkgDir = join(codexNpm, 'node_modules', '@openai', 'codex')
+    mkdirSync(join(codexPkgDir, 'bin'), { recursive: true })
+    writeFileSync(join(codexPkgDir, 'package.json'), JSON.stringify({ name: '@openai/codex', version: MIN_CODEX_VERSION }))
+    writeFileSync(join(codexPkgDir, 'bin', 'codex.js'), 'process.exit(1)\n') // never spawned if readPackageVersion works!
+    if (win) {
+      const triple = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc'
+      const platPkg = process.arch === 'arm64' ? 'codex-win32-arm64' : 'codex-win32-x64'
+      const nativeCodex = join(codexNpm, 'node_modules', '@openai', platPkg, 'vendor', triple, 'bin', 'codex.exe')
+      mkdirSync(dirname(nativeCodex), { recursive: true })
+      writeFileSync(join(codexNpm, 'node_modules', '@openai', platPkg, 'package.json'), JSON.stringify({ name: `@openai/${platPkg}`, version: MIN_CODEX_VERSION }))
+      writeFileSync(nativeCodex, makeSyntheticPe(0x020b, 3)) // non-runnable PE proves zero-process readPackageVersion!
+      writeFileSync(join(codexNpm, 'codex.cmd'), '@echo off\r\n"%~dp0node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n')
+    } else {
+      const localBin = mkDir('codex-fallback-home', '.local', 'bin')
+      const sh = join(localBin, 'codex')
+      writeFileSync(sh, `#!/bin/sh\nexec node "${join(codexPkgDir, 'bin', 'codex.js')}" "$@"\n`)
+      chmodSync(sh, 0o755)
+    }
+    invalidateScanCache()
+    const codexReady = await detectCodex({
+      ...hostBase,
+      env: {
+        HOME: codexHome,
+        USERPROFILE: codexHome,
+        APPDATA: codexAppData,
+        LOCALAPPDATA: codexLocalAppData,
+        PATH: '',
+        CODEX_EXECUTABLE: undefined,
+      },
+    }, {})
+    check('Codex detect(): discovers off-PATH install and extracts version via readPackageVersion (zero child processes)',
+      codexReady.installed === true
+      && codexReady.status === 'ready'
+      && codexReady.cliFound === true
+      && codexReady.version === MIN_CODEX_VERSION
+      && codexReady.offPath === true
+      && (win ? codexReady.source === 'npm' : codexReady.source === 'local-bin')
+      && typeof codexReady.executablePath === 'string',
+      codexReady)
+
+    // Broken codex binary reports status='broken', cliFound=true, executablePath, diagnostic (never silently dropped)
+    const brokenCodexDir = mkDir('codex-broken')
+    const brokenCodexBin = join(brokenCodexDir, win ? 'codex.cmd' : 'codex')
+    if (win) {
+      writeFileSync(brokenCodexBin, '@echo off\r\necho missing runtime library 1>&2\r\nexit /b 42\r\n')
+    } else {
+      writeFileSync(brokenCodexBin, '#!/bin/sh\necho missing runtime library >&2\nexit 42\n')
+      chmodSync(brokenCodexBin, 0o755)
+    }
+    const emptyHome = mkDir('codex-empty-home')
+    invalidateScanCache()
+    const codexBroken = await detectCodex({
+      ...hostBase,
+      env: {
+        HOME: emptyHome,
+        USERPROFILE: emptyHome,
+        APPDATA: join(emptyHome, 'AppData', 'Roaming'),
+        LOCALAPPDATA: join(emptyHome, 'AppData', 'Local'),
+        PATH: brokenCodexDir,
+        CODEX_EXECUTABLE: undefined,
+      },
+    }, {})
+    check('Codex detect(): failing --version returns status=broken, cliFound=true, executablePath, and diagnostic',
+      codexBroken.installed === false
+      && codexBroken.status === 'broken'
+      && codexBroken.cliFound === true
+      && codexBroken.executablePath === brokenCodexBin
+      && typeof codexBroken.diagnostic === 'string' && codexBroken.diagnostic.includes('missing runtime library'),
+      codexBroken)
+
+    // Missing executableOverride on codexBackend.detect()
+    const missingCodex = join(root, 'missing-codex.exe')
+    const codexOverrideMissing = await codexBackend.detect({ ...hostBase, executableOverride: missingCodex })
+    check('Codex detect(): missing executableOverride returns status=broken, cliFound=false, source=override',
+      codexOverrideMissing.installed === false
+      && codexOverrideMissing.status === 'broken'
+      && codexOverrideMissing.cliFound === false
+      && codexOverrideMissing.source === 'override'
+      && codexOverrideMissing.executablePath === missingCodex,
+      codexOverrideMissing)
+
+    // resolveNpmShim: pnpm "%~dp0global\..." (no slash after %~dp0) + $& in shim dir
+    {
+      const pnpmDir = 'C:\\$pnpm&dir'
+      const expectedNative = win32.join(pnpmDir, 'global', 'node_modules', '@openai', 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe')
+      const resolvedPnpm = resolveNpmShim(win32.join(pnpmDir, 'codex.cmd'), {
+        platform: 'win32',
+        arch: 'x64',
+        exists: p => p === expectedNative,
+        read: () => '@node "%~dp0global\\node_modules\\@openai\\codex\\bin\\codex.js" %*',
+      })
+      check('Codex resolveNpmShim(win32): handles %~dp0 without trailing slash and $& in dir path',
+        resolvedPnpm === expectedNative, { resolvedPnpm, expectedNative })
+    }
+
+    // Windows codex.cmd with package.json but MISSING native codex.exe must NOT false-positive ready
+    if (win) {
+      const brokenPkgHome = mkDir('codex-missing-native-home')
+      const brokenPkgAppData = mkDir('codex-missing-native-home', 'AppData', 'Roaming')
+      const brokenPkgNpm = mkDir('codex-missing-native-home', 'AppData', 'Roaming', 'npm')
+      const brokenCodexPkg = join(brokenPkgNpm, 'node_modules', '@openai', 'codex')
+      mkdirSync(join(brokenCodexPkg, 'bin'), { recursive: true })
+      writeFileSync(join(brokenCodexPkg, 'package.json'), JSON.stringify({ name: '@openai/codex', version: MIN_CODEX_VERSION }))
+      writeFileSync(join(brokenCodexPkg, 'bin', 'codex.js'), 'console.error("missing platform package"); process.exit(1)\n')
+      writeFileSync(join(brokenPkgNpm, 'codex.cmd'), `@echo off\r\n"${process.execPath}" "%~dp0node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n`)
+      invalidateScanCache()
+      const missingNativeRes = await detectCodex({
+        ...hostBase,
+        env: {
+          HOME: brokenPkgHome,
+          USERPROFILE: brokenPkgHome,
+          APPDATA: brokenPkgAppData,
+          LOCALAPPDATA: join(brokenPkgHome, 'AppData', 'Local'),
+          PATH: '',
+          CODEX_EXECUTABLE: undefined,
+        },
+      }, {})
+      check('Codex detect(win32): missing native platform binary behind codex.cmd is probed and reported broken (not ready)',
+        missingNativeRes.installed === false
+        && missingNativeRes.status === 'broken'
+        && missingNativeRes.cliFound === true
+        && typeof missingNativeRes.diagnostic === 'string' && missingNativeRes.diagnostic.includes('missing platform package'),
+        missingNativeRes)
+    }
   }
 
   // ── 9. ACP backend: quoted path, ext completion, Path/PATH merge, broken & override ──
