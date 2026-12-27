@@ -1,6 +1,7 @@
 import type { CliHighlight } from './cliHighlight.js'
 import { SYNTAX_CLASS_TO_TOKEN, buildSyntaxTheme } from './syntaxTheme.js'
 import type { Theme } from '../theme.js'
+import { parseAnsiLinesRust, parseAnsiRunsRust, type RustSyntaxRun } from './markdown-rust.js'
 
 export type SyntaxRun = { readonly text: string; readonly color?: string }
 export type SyntaxLines = readonly (readonly SyntaxRun[])[]
@@ -15,6 +16,8 @@ const ANSI16: Record<number, string> = {
 
 /** Parse ANSI once, preserving active syntax colors over embedded newlines. */
 export function parseAnsiRuns(text: string): SyntaxRun[] {
+  const rustRuns = parseAnsiRunsRust(text)
+  if (rustRuns !== undefined) return rustRuns as SyntaxRun[]
   const runs: SyntaxRun[] = []
   let color: string | undefined
   let rest = text
@@ -67,7 +70,7 @@ export function highlightLines(
       ? buildSyntaxTheme(theme as Theme)
       : theme
     const highlighted = highlighter.highlight(text, { language, theme: themeOption })
-    const lines = splitRunsToLines(parseAnsiRuns(highlighted))
+    const lines = (parseAnsiLinesRust(highlighted) as SyntaxLines | undefined) ?? splitRunsToLines(parseAnsiRuns(highlighted))
     if (syntaxCache.size >= SYNTAX_CACHE_MAX) {
       const first = syntaxCache.keys().next().value
       if (first !== undefined) syntaxCache.delete(first)

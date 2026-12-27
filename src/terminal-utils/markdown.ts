@@ -19,6 +19,7 @@ import { stringWidth } from '../ink/stringWidth.js'
 import { supportsHyperlinks } from '../ink/supports-hyperlinks.js'
 import { colorize } from '../ink/colorize.js'
 import { getActiveTheme } from '../theme.js'
+import { stripPromptXmlTagsRust } from './markdown-rust.js'
 import { buildSyntaxTheme } from './syntaxTheme.js'
 import type { CliHighlight } from './cliHighlight.js'
 import { logForDebugging } from '../utils/debug.js'
@@ -72,6 +73,8 @@ const ISSUE_REFERENCE_PATTERN =
  * @returns The content with those blocks removed and whitespace trimmed.
  */
 export function stripPromptXMLTags(content: string): string {
+  const rust = stripPromptXmlTagsRust(content)
+  if (rust !== undefined) return rust
   // Every alternative in the pattern is anchored on a literal '<', so content
   // without one cannot match. Skip the regex entirely in that case: the
   // backreference defeats most of the engine's fast paths, and streaming

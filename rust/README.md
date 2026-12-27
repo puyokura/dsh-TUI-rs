@@ -1,13 +1,13 @@
 # dsh-tui Rustバックエンド
 
-dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU負荷の高いバックエンド処理をRustへ置き換える。現在のRust実装はSixel画像の量子化・透明マスク・Sixelエンコード、LaTeX数式レンダラー、セッション・CodexロールアウトのJSONL解析を担当する。最終更新: 2026-12-28。
+dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU負荷の高いバックエンド処理をRustへ置き換える。現在のRust実装はSixel画像の量子化・透明マスク・Sixelエンコード、LaTeX数式レンダラー、セッション・CodexロールアウトのJSONL解析、Markdown前処理とANSIラン解析を担当する。最終更新: 2026-12-28。
 
 ## 現在の状態
 
 | 項目 | 状態 |
 | --- | --- |
 | 描画層 | TypeScript/TSXのReact/Ink実装 |
-| Rust実装 | Sixel画像のパレット量子化・透明マスク・Sixelエンコード（`dsh-tui-image`）、LaTeX数式レンダラー（`dsh-tui-math`）、セッションdigest・Codexロールアウト解析（`dsh-tui-session`） |
+| Rust実装 | Sixel画像のパレット量子化・透明マスク・Sixelエンコード（`dsh-tui-image`）、LaTeX数式レンダラー（`dsh-tui-math`）、セッションdigest・Codexロールアウト解析（`dsh-tui-session`）、Markdown前処理・ANSIラン解析（`dsh-tui-markdown`） |
 | 対象バージョン | dsh-tui `0.22.0`、dsh `0.4.0-rc.1` |
 | ビルド | `cargo build --release --manifest-path rust/Cargo.toml` |
 | 配布 | Rustバイナリはまだnpmパッケージへ同梱していない。未ビルド環境では従来のsharp＋`sixel`経路へ自動フォールバックする |
@@ -17,15 +17,17 @@ dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU�
 
 | パス | 内容 |
 | --- | --- |
-| `rust/Cargo.toml` | ワークスペース（`dsh-tui-image`、`crates/dsh-tui-math`、`crates/dsh-tui-session`） |
+| `rust/Cargo.toml` | ワークスペース（`dsh-tui-image`、`crates/dsh-tui-math`、`crates/dsh-tui-session`、`crates/dsh-tui-markdown`） |
 | `rust/src/main.rs` | RGBA入力の量子化・透明マスク・Sixelエンコード・バイナリプロトコル |
 | `rust/crates/dsh-tui-math/` | LaTeXパーサー・レイアウト・WebAssemblyエクスポート |
 | `rust/crates/dsh-tui-session/` | セッションログの1フレーム分のJSONL解析、digest用事実抽出、Codexロールアウトのturn/item投影 |
+| `rust/crates/dsh-tui-markdown/` | プロンプトXMLタグ除去、ANSI SGRラン解析、ハイライト結果の行分割 |
 | `src/ink/sixel-codec.ts` | sharpでリサイズ/合成したRGBAをRustへ渡し、量子化結果をキャッシュして、RustでSixel文字列を生成する。バイナリ未検出・失敗時は従来経路 |
 | `src/terminal-utils/latex-rust.ts` | WASMの読み込みと同期呼び出し |
 | `src/terminal-utils/latex.ts` | Rust/WASMが利用可能ならRust実装を呼び、なければTS実装へフォールバック |
 | `src/dsh-adapter/sessions/digest-rust.ts` | セッションWASMの読み込みとフレーム解析・プレビュー抽出の呼び出し |
 | `src/backends/codex/rollout-rust.ts` | CodexロールアウトWASMの読み込みとturns取得 |
+| `src/terminal-utils/markdown-rust.ts` | MarkdownWASMの読み込みとXMLタグ除去・ANSIラン解析の呼び出し |
 
 ## ビルド
 
@@ -38,9 +40,12 @@ cargo build --release --target wasm32-unknown-unknown -p dsh-tui-math --manifest
 
 # セッション・Codexロールアウト解析（WebAssembly）
 cargo build --release --target wasm32-unknown-unknown -p dsh-tui-session --manifest-path rust/Cargo.toml
+
+# Markdown前処理・ANSIラン解析（WebAssembly）
+cargo build --release --target wasm32-unknown-unknown -p dsh-tui-markdown --manifest-path rust/Cargo.toml
 ```
 
-Sixelの生成物は`rust/target/release/dsh-tui-image`、LaTeXの生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_math.wasm`、セッション解析の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_session.wasm`。TS側は次の順でSixelバイナリを探索する。
+Sixelの生成物は`rust/target/release/dsh-tui-image`、LaTeXの生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_math.wasm`、セッション解析の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_session.wasm`、Markdown補助の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_markdown.wasm`。TS側は次の順でSixelバイナリを探索する。
 
 1. 環境変数`DSH_TUI_IMAGE_BIN`のパス
 2. カレントディレクトリ配下の`rust/target/release/dsh-tui-image`と`rust/target/debug/dsh-tui-image`
@@ -56,6 +61,8 @@ Sixelの生成物は`rust/target/release/dsh-tui-image`、LaTeXの生成物は`r
 | `DSH_TUI_MATH_RUST` | TS | `0`を設定するとWASM経路を無効化し、TS実装を強制する |
 | `DSH_TUI_SESSION_WASM` | TS | 使用する`dsh_tui_session.wasm`のパスを明示指定 |
 | `DSH_TUI_SESSION_RUST` | TS | `0`を設定するとWASM経路を無効化し、TS実装を強制する |
+| `DSH_TUI_MARKDOWN_WASM` | TS | 使用する`dsh_tui_markdown.wasm`のパスを明示指定 |
+| `DSH_TUI_MARKDOWN_RUST` | TS | `0`を設定するとWASM経路を無効化し、TS実装を強制する |
 
 ## 処理の流れ
 
@@ -133,6 +140,19 @@ dsh-tui-image encode
 - 探索順: 環境変数`DSH_TUI_SESSION_WASM`、カレントディレクトリ配下の`rust/target/wasm32-unknown-unknown/release/dsh_tui_session.wasm`、モジュールの親ディレクトリ
 - WASMが見つからない場合や`DSH_TUI_SESSION_RUST=0`の場合はTS実装を使う
 
+## Markdown前処理・ANSIラン解析
+
+`rust/crates/dsh-tui-markdown`は、Markdownレンダリングの前後で走る文字列処理をWebAssemblyで担当する。
+
+- プロンプトXMLタグ除去: `stripPromptXMLTags`と同じ規則で`<commit_analysis>`、`<context>`、`<function_analysis>`、`<pr_analysis>`ブロックを削除し、JSと同じ空白規則で前後をトリムする
+- ANSI SGRラン解析: ハイライト結果の`[...m`を解析し、テキストと色（`rgb(...)`、`ansi256(...)`、ANSI16）のランへ変換する
+- 行分割: ハイライト結果を色を保持したまま行ごとのランへ分割する
+- ABI: `alloc`、`dealloc`、`strip_prompt_xml_tags`、`parse_ansi_runs`、`parse_ansi_lines`、`result_ptr`
+- 入力に孤立サロゲートが含まれる場合はTS実装へフォールバックする
+- Markdownの字句解析（marked）とシンタックスハイライト本体（cli-highlight/highlight.js）はTSのまま維持する
+- 探索順: 環境変数`DSH_TUI_MARKDOWN_WASM`、カレントディレクトリ配下の`rust/target/wasm32-unknown-unknown/release/dsh_tui_markdown.wasm`、モジュールの親ディレクトリ
+- WASMが見つからない場合や`DSH_TUI_MARKDOWN_RUST=0`の場合はTS実装を使う
+
 ## 計測結果
 
 `node --import tsx/esm scripts/bench-sixel-encode.tsx`の実測値（ミリ秒）。
@@ -176,6 +196,13 @@ dsh-tui-image encode
 - `node --import tsx/esm scripts/verify-session-browser.mjs`
 - `node --import tsx/esm scripts/verify-session-preview.ts`（Rust/WASM経路と`DSH_TUI_SESSION_RUST=0`のTS経路）
 - 12ケースのセッションログ（spliced、画像のみ、malformed、破損末尾、復旧、プレビュー、タイトル出所など）でdigest・復旧・追記・プレビューのRustとTSの出力差分0
+- `node --import tsx/esm scripts/verify-markdown-render.tsx`
+- `node --import tsx/esm scripts/verify-markdown-token-coverage.ts`
+- `node --import tsx/esm scripts/verify-markdown-filelink-ansi.ts`
+- `node --import tsx/esm scripts/verify-markdown-batch-d.tsx`
+- `node --import tsx/esm scripts/verify-markdown-typed-decoration.tsx`
+- `DSH_TUI_MARKDOWN_RUST=0 node --import tsx/esm scripts/verify-markdown-render.tsx`
+- 19件のXMLタグ入力と481件のANSI入力で、RustとTSの出力差分0
 
 LaTeXレンダラーは110件の入力についてRust/WASMとTS実装の出力を比較し、差分がないことを確認した。5000回実行の比較では、単純な式はほぼ同等、複雑な表示式で10〜30%程度、行列で約40%短縮した。
 
@@ -205,7 +232,7 @@ LaTeXレンダラーは110件の入力についてRust/WASMとTS実装の出力�
 | 3 | Sixel画像の量子化・透明マスク・Sixelエンコード（`src/ink/sixel-codec.ts`） | Rustバイナリで実装済み |
 | 2 | LaTeX数式レンダラー（`src/terminal-utils/latex.ts`） | Rust/WASMで実装済み |
 | 1 | セッション・CodexロールアウトのJSONL解析（`src/dsh-adapter/sessions/digest.ts`、`src/backends/codex/rollout-preview.ts`） | Rust/WASMで実装済み。Claudeのtranscript読み込みとreplayはTS実装 |
-| 4 | Markdown解析・シンタックスハイライト（`src/terminal-utils/markdown.ts`、`syntaxRuns.ts`、`cliHighlight.ts`） | 未着手 |
+| 4 | Markdown解析・シンタックスハイライト（`src/terminal-utils/markdown.ts`、`syntaxRuns.ts`、`cliHighlight.ts`） | プロンプトXMLタグ除去とANSIラン解析をRust/WASMで実装済み。markedとhighlight.js本体はTS |
 | 6 | テキスト幅計算・折返し（`src/ink/stringWidth.ts`、`wrap-text.ts`） | 未着手 |
 | 7 | 残りの画像処理（`src/utils/bmp.ts`など） | 未着手 |
 

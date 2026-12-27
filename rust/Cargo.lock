@@ -7,6 +7,13 @@ name = "dsh-tui-image"
 version = "0.1.0"
 
 [[package]]
+name = "dsh-tui-markdown"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "dsh-tui-math"
 version = "0.1.0"
 dependencies = [
