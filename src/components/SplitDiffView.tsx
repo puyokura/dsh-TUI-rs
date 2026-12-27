@@ -1,6 +1,6 @@
 import React from 'react'
 import { Box, Text } from '../ui.js'
-import * as JsDiff from 'diff'
+import { diffLines, diffWords } from '../utils/diff-rust.js'
 import { extname } from 'node:path'
 import type { ToolFileDiff } from '../dsh-adapter/channel.js'
 import type { Color } from '../ink/styles.js'
@@ -135,7 +135,7 @@ function wordSegments(oldLine: string, newLine: string): { old: Segment[]; new: 
   const oldIndent = /^\s*/.exec(oldLine)?.[0] ?? ''
   const newIndent = /^\s*/.exec(newLine)?.[0] ?? ''
   const sharedIndent = oldIndent === newIndent ? oldIndent : ''
-  const parts = JsDiff.diffWords(oldLine.slice(sharedIndent.length), newLine.slice(sharedIndent.length))
+  const parts = diffWords(oldLine.slice(sharedIndent.length), newLine.slice(sharedIndent.length))
   const oldSegments: Segment[] = sharedIndent === '' ? [] : [{ text: sharedIndent, changed: false }]
   const newSegments: Segment[] = sharedIndent === '' ? [] : [{ text: sharedIndent, changed: false }]
   for (const part of parts) {
@@ -194,7 +194,7 @@ function lcsPairs(oldLines: readonly string[], newLines: readonly string[]): [nu
  *  render-time concern over the visible slice). */
 function alignFileDiff(fileIndex: number, oldText: string | null, newText: string): DiffRow[] {
   const rows: DiffRow[] = []
-  const parts = JsDiff.diffLines(expandTabs(oldText ?? ''), expandTabs(newText))
+  const parts = diffLines(expandTabs(oldText ?? ''), expandTabs(newText))
   let oldIndex = 0
   let newIndex = 0
   for (let i = 0; i < parts.length; i++) {

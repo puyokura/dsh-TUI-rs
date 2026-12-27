@@ -1,6 +1,7 @@
 import React from 'react'
 import { basename, dirname, extname } from 'node:path'
-import * as JsDiff from 'diff'
+import type { StructuredPatchHunk } from 'diff'
+import { structuredPatch } from '../../utils/diff-rust.js'
 import { Box, Text, useTerminalSize } from '../../ui.js'
 import { stringWidth } from '../../ink/stringWidth.js'
 import { truncateToWidth } from '../../ink/truncateToWidth.js'
@@ -364,7 +365,7 @@ function hunkRange(start: number | undefined, hunkStart: number, lines: number):
  *  the diff's first text lines; only a producer that knows the texts are a
  *  whole-file image (or a known slice) may set them, so a missing offset stays
  *  unnumbered instead of guessed (#250 P2-3). */
-function hunkHeader(hunk: JsDiff.StructuredPatchHunk, oldStart: number | undefined, newStart: number | undefined): string | undefined {
+function hunkHeader(hunk: StructuredPatchHunk, oldStart: number | undefined, newStart: number | undefined): string | undefined {
   const oldRange = hunkRange(oldStart, hunk.oldStart, hunk.oldLines)
   const newRange = hunkRange(newStart, hunk.newStart, hunk.newLines)
   return oldRange === undefined || newRange === undefined ? undefined : `@@ -${oldRange} +${newRange} @@`
@@ -373,7 +374,7 @@ function hunkHeader(hunk: JsDiff.StructuredPatchHunk, oldStart: number | undefin
 /** One hunk body in git's unified layout: context lines keep their leading
  *  space, removals get `-`, additions `+`. A `\ No newline` marker carries no
  *  readable content and is dropped (the patch parser does the same). */
-function hunkBodyLines(hunk: JsDiff.StructuredPatchHunk): BodyLine[] {
+function hunkBodyLines(hunk: StructuredPatchHunk): BodyLine[] {
   const out: BodyLine[] = []
   for (const raw of hunk.lines) {
     if (raw.startsWith('\\')) continue
@@ -442,7 +443,7 @@ function wholeTextDiffLines(diff: ToolTextDiff): BodyLine[] {
  *  with real file line numbers. Without offsets a hunk prints no numbers and
  *  `⋯` separates the hunks instead (#250 P2-3, #1777). */
 function oldNewDiffLines(diff: ToolTextDiff): BodyLine[] {
-  const patch = JsDiff.structuredPatch('', '', diff.oldText ?? '', diff.newText, undefined, undefined, {
+  const patch = structuredPatch('', '', diff.oldText ?? '', diff.newText, undefined, undefined, {
     context: DIFF_CONTEXT_LINES,
     maxEditLength: DIFF_MAX_EDIT_LENGTH,
     timeout: DIFF_TIMEOUT_MS,

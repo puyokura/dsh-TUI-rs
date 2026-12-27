@@ -4,7 +4,7 @@
  * single-row lines so the approval panel renders colored file diffs without
  * ever overflowing its row budget or nesting ScrollBoxes.
  */
-import * as JsDiff from 'diff'
+import { structuredPatch } from '../utils/diff-rust.js'
 import type { ToolFileDiff } from '../adapter/ports/channel-view.js'
 import type { PermissionLocationView } from '../agent/events.js'
 import { stringWidth } from '../ink/stringWidth.js'
@@ -73,7 +73,7 @@ function textDiffLines(diff: Exclude<ToolFileDiff, { readonly patch: string }>):
   const out: ApprovalDiffLine[] = []
   const oldText = diff.oldText ?? ''
   const newText = diff.newText
-  const patch = JsDiff.structuredPatch('', '', oldText, newText, undefined, undefined, {
+  const patch = structuredPatch('', '', oldText, newText, undefined, undefined, {
     context: DIFF_CONTEXT_LINES,
     maxEditLength: DIFF_MAX_EDIT_LENGTH,
     timeout: DIFF_TIMEOUT_MS,

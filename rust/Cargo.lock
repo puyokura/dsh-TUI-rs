@@ -42,6 +42,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsh-tui-diff"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "dsh-tui-image"
 version = "0.1.0"
 

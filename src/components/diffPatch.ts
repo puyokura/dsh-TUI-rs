@@ -18,7 +18,7 @@
  * Results are cached by patch text (bounded): a running card re-renders
  * every second, and the same patch must not be re-parsed each time.
  */
-import * as JsDiff from 'diff'
+import { parsePatch } from '../utils/diff-rust.js'
 import type { ToolFileDiff } from '../dsh-adapter/channel.js'
 import { t } from '../i18n.js'
 
@@ -111,7 +111,7 @@ function jsdiffHunks(text: string, path: string): PatchHunk[] | undefined {
   const preamble = first === -1 ? text : text.slice(0, first)
   const withHeaders = /^--- /mu.test(preamble) ? text : `--- a/${path}\n+++ b/${path}\n${text}`
   try {
-    const files = JsDiff.parsePatch(withHeaders)
+    const files = parsePatch(withHeaders)
     return files.flatMap(file => file.hunks.map(hunk => numberHunk(hunk.oldStart, hunk.newStart, hunk.lines)))
   } catch {
     return undefined
