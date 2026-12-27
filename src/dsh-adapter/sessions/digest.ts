@@ -25,7 +25,16 @@ import { createHash } from 'node:crypto'
 import { open } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { scheduler } from 'node:timers/promises'
-import { decodeFrame, decodeTail, readWindow, resyncFrames, walkFrames, type FrameRange, type LogLine } from './frames.js'
+import { decodeFrame, decodeFrameRaw, decodeTail, readWindow, resyncFrames, tailFrames, walkFrames, type FrameRange, type LogLine } from './frames.js'
+import {
+  analyzeFirstPromptFrame,
+  analyzeHeadFrame,
+  analyzeLatestFrame,
+  analyzeSuffixFrame,
+  analyzeTailFrame,
+  previewFrameEntries,
+  sessionRustAvailable,
+} from './digest-rust.js'
 import type { PreviewEntry, SessionDigest, SessionTitle } from './types.js'
 
 /** Head window budget. Eight times the measured worst-case prompt offset. */
@@ -154,27 +163,57 @@ export function digestSession(path: string, cwd: string): SessionDigest {
   if (head === undefined) {
     return { title: undefined, hasPrompt: true, model: undefined, label: undefined }
   }
+  const useRust = sessionRustAvailable()
   const headFrames = walkFrames(head.buffer, 0, HEAD_MAX_FRAMES)
   const headLines: LogLine[] = []
   let completeHead = head.whole && headFrames.at(-1)?.end === head.buffer.length
-  for (const frame of headFrames) {
-    const lines = decodeFrame(head.buffer, frame)
-    if (lines === undefined) completeHead = false
-    else headLines.push(...lines)
-  }
-  completeHead &&= headLines[0]?.['type'] === 'session'
-
+  let firstLineType: string | null | undefined
   let prompt: string | undefined
   let hasHumanMessage = false
   let headTitle: SessionTitle | undefined
   let label: string | undefined
-  for (const line of headLines) {
-    const human = humanPrompt(line)
-    hasHumanMessage ||= human !== undefined
-    prompt ??= human?.text
-    headTitle ??= titleOf(line)
-    label ??= labelOf(line)
+  let lastHeadTitle: SessionTitle | undefined
+  let lastHeadModel: string | undefined
+  if (useRust) {
+    for (const frame of headFrames) {
+      const text = decodeFrameRaw(head.buffer, frame)
+      if (text === undefined) {
+        completeHead = false
+        continue
+      }
+      const facts = analyzeHeadFrame(text)
+      if (facts === undefined) {
+        completeHead = false
+        continue
+      }
+      hasHumanMessage ||= facts.hasHuman
+      prompt ??= facts.firstPrompt
+      headTitle ??= facts.firstTitle
+      label ??= facts.label
+      if (facts.lastTitle !== undefined) lastHeadTitle = facts.lastTitle
+      if (facts.lastModel !== undefined) lastHeadModel = facts.lastModel
+      if (firstLineType === undefined && facts.hasLines) firstLineType = facts.firstLineType ?? null
+    }
+  } else {
+    for (const frame of headFrames) {
+      const lines = decodeFrame(head.buffer, frame)
+      if (lines === undefined) completeHead = false
+      else headLines.push(...lines)
+    }
+    for (const line of headLines) {
+      const human = humanPrompt(line)
+      hasHumanMessage ||= human !== undefined
+      prompt ??= human?.text
+      headTitle ??= titleOf(line)
+      label ??= labelOf(line)
+      const title = titleOf(line)
+      if (title !== undefined) lastHeadTitle = title
+      const route = modelOf(line)
+      if (route !== undefined) lastHeadModel = route
+    }
+    if (headLines.length > 0) firstLineType = typeof headLines[0]?.['type'] === 'string' ? headLines[0]!['type'] as string : null
   }
+  completeHead &&= firstLineType === 'session'
 
   // The byte window, frame limit, decoding and parsing must ALL cover the
   // log before absence proves emptiness. Unknown is visible, never eligible
@@ -182,16 +221,33 @@ export function digestSession(path: string, cwd: string): SessionDigest {
   const hasPrompt = hasHumanMessage || !completeHead
 
   // Only a completely decoded head can stand in for the tail.
-  const tail = completeHead ? undefined : readWindow(path, TAIL_WINDOW_BYTES, true)
-  const tailLines = tail === undefined ? headLines : decodeTail(tail)
-
   let tailTitle: SessionTitle | undefined
   let model: string | undefined
-  for (const line of tailLines) {
-    const title = titleOf(line)
-    if (title !== undefined) tailTitle = title
-    const route = modelOf(line)
-    if (route !== undefined) model = route
+  if (completeHead) {
+    tailTitle = lastHeadTitle
+    model = lastHeadModel
+  } else {
+    const tail = readWindow(path, TAIL_WINDOW_BYTES, true)
+    if (tail === undefined) {
+      tailTitle = lastHeadTitle
+      model = lastHeadModel
+    } else if (useRust) {
+      for (const frame of tailFrames(tail)) {
+        const text = decodeFrameRaw(tail.buffer, frame)
+        if (text === undefined) continue
+        const facts = analyzeTailFrame(text)
+        if (facts === undefined) continue
+        if (facts.lastTitle !== undefined) tailTitle = facts.lastTitle
+        if (facts.lastModel !== undefined) model = facts.lastModel
+      }
+    } else {
+      for (const line of decodeTail(tail)) {
+        const title = titleOf(line)
+        if (title !== undefined) tailTitle = title
+        const route = modelOf(line)
+        if (route !== undefined) model = route
+      }
+    }
   }
 
   const resolved: SessionTitle | undefined =
@@ -304,6 +360,7 @@ async function recoverLatestMetadata(
   signal?: AbortSignal,
 ): Promise<LatestMetadata> {
   signal?.throwIfAborted()
+  const useRust = sessionRustAvailable()
   let title: SessionTitle | undefined
   let model: string | undefined
   let titleDone = !want.title
@@ -323,7 +380,27 @@ async function recoverLatestMetadata(
       const page = await reversePage(handle, end, signal)
       if (page === undefined) return partial()
       for (let frameIndex = page.frames.length - 1; frameIndex >= 0 && !(titleDone && modelDone); frameIndex--) {
-        const lines = decodeFrame(page.buffer, page.frames[frameIndex]!)
+        const frame = page.frames[frameIndex]!
+        if (useRust) {
+          const text = decodeFrameRaw(page.buffer, frame)
+          if (text === undefined) return partial()
+          const facts = analyzeLatestFrame(text)
+          if (facts === undefined) return partial()
+          if (!titleDone && facts.title !== undefined) {
+            title = facts.title
+            titleDone = true
+          }
+          if (!modelDone && facts.model !== undefined) {
+            model = facts.model
+            modelDone = true
+          }
+          if (!modelDone && page.start === 0 && frameIndex === 0 && (!facts.hasLines || facts.firstLineType !== 'session')) {
+            titleDone = true
+            return partial()
+          }
+          continue
+        }
+        const lines = decodeFrame(page.buffer, frame)
         if (lines === undefined) return partial()
         for (let lineIndex = lines.length - 1; lineIndex >= 0; lineIndex--) {
           if (!titleDone) titleDone = (title = titleOf(lines[lineIndex]!)) !== undefined
@@ -370,6 +447,7 @@ export async function digestAppendedSuffix(
     signal?.throwIfAborted()
     return { title: undefined, model: undefined, label: undefined, hasHumanPrompt: false, complete: false }
   }
+  const useRust = sessionRustAvailable()
   let title: SessionTitle | undefined
   let model: string | undefined
   let label: string | undefined
@@ -382,6 +460,17 @@ export async function digestAppendedSuffix(
       const page = await forwardPage(handle, position, end, signal)
       if (page === undefined) return result(false)
       for (const frame of page.frames) {
+        if (useRust) {
+          const text = decodeFrameRaw(page.buffer, frame)
+          if (text === undefined) return result(false)
+          const facts = analyzeSuffixFrame(text)
+          if (facts === undefined) return result(false)
+          title = facts.title ?? title
+          model = facts.model ?? model
+          label = facts.label ?? label
+          hasHumanPrompt ||= facts.hasHumanPrompt
+          continue
+        }
         const lines = decodeFrame(page.buffer, frame)
         if (lines === undefined) return result(false)
         for (const line of lines) {
@@ -416,6 +505,7 @@ async function recoverFirstPrompt(
     signal?.throwIfAborted()
     return { prompt: undefined, complete: false }
   }
+  const useRust = sessionRustAvailable()
   try {
     let position = 0
     let hasPrompt = false
@@ -424,6 +514,18 @@ async function recoverFirstPrompt(
       const page = await forwardPage(handle, position, bytes, signal)
       if (page === undefined) return { prompt: undefined, complete: false }
       for (const frame of page.frames) {
+        if (useRust) {
+          const text = decodeFrameRaw(page.buffer, frame)
+          if (text === undefined) return { prompt: undefined, complete: false }
+          const facts = analyzeFirstPromptFrame(text)
+          if (facts === undefined) return { prompt: undefined, complete: false }
+          if (position === 0 && frame.start === 0 && (!facts.hasLines || facts.firstLineType !== 'session')) {
+            return { prompt: undefined, complete: false }
+          }
+          hasPrompt ||= facts.hasHumanPrompt
+          if (facts.firstPrompt !== undefined) return { prompt: facts.firstPrompt, complete: true, hasPrompt: true }
+          continue
+        }
         const lines = decodeFrame(page.buffer, frame)
         if (lines === undefined) return { prompt: undefined, complete: false }
         if (position === 0 && frame.start === 0 && lines[0]?.['type'] !== 'session') {
@@ -530,6 +632,17 @@ export async function sessionTitleAnchor(
 export function previewSession(path: string, limit: number): PreviewEntry[] {
   const window = readWindow(path, TAIL_WINDOW_BYTES, true)
   if (window === undefined) return []
+  if (sessionRustAvailable()) {
+    const entries: PreviewEntry[] = []
+    for (const frame of tailFrames(window)) {
+      const text = decodeFrameRaw(window.buffer, frame)
+      if (text === undefined) continue
+      const facts = previewFrameEntries(text, limit)
+      if (facts === undefined) continue
+      entries.push(...facts)
+    }
+    return entries.slice(-limit)
+  }
   const lines = decodeTail(window)
   const entries: PreviewEntry[] = []
   for (const line of lines) {

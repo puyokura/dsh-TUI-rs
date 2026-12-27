@@ -14,6 +14,7 @@ import { parseJsonl } from '../shared/jsonl.js'
 import { arr, num, rec, str, text, type Rec } from './narrow.js'
 import { createItemContext } from './translate/items.js'
 import { replayTurns } from './translate/replay.js'
+import { codexTurnsFromRust } from './rollout-rust.js'
 
 interface Item { type: string; id: string; [key: string]: unknown }
 interface Turn {
@@ -263,6 +264,11 @@ export async function codexRolloutPreview(sessionId: string, limit: number, home
   if (selected === undefined) return undefined
   const raw = await readText(selected)
   if (raw === undefined) return undefined
+  const projected = codexTurnsFromRust(raw, sessionId)
+  if (projected !== undefined) {
+    if (projected === null) return undefined
+    return sessionPreview(replayTurns(projected.turns, createItemContext({ cwd: projected.cwd })), limit, false)
+  }
   const parsed = parseJsonl(raw)
   const meta = rec(parsed.records[0]?.payload)
   if (parsed.badLines > 0 || parsed.records[0]?.type !== 'session_meta' || meta?.id !== sessionId

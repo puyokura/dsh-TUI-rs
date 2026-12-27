@@ -4,8 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [workspace]
-members = ["crates/dsh-tui-math"]
-default-members = [".", "crates/dsh-tui-math"]
+members = ["crates/dsh-tui-math", "crates/dsh-tui-session"]
+default-members = [".", "crates/dsh-tui-math", "crates/dsh-tui-session"]
 
 [profile.release]
 opt-level = 3

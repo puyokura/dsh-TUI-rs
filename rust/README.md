@@ -1,28 +1,31 @@
 # dsh-tui Rustバックエンド
 
-dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU負荷の高いバックエンド処理をRustへ置き換える。現在のRust実装はSixel画像の量子化・透明マスク・Sixelエンコードと、LaTeX数式レンダラーを担当する。最終更新: 2026-12-28。
+dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU負荷の高いバックエンド処理をRustへ置き換える。現在のRust実装はSixel画像の量子化・透明マスク・Sixelエンコード、LaTeX数式レンダラー、セッション・CodexロールアウトのJSONL解析を担当する。最終更新: 2026-12-28。
 
 ## 現在の状態
 
 | 項目 | 状態 |
 | --- | --- |
 | 描画層 | TypeScript/TSXのReact/Ink実装 |
-| Rust実装 | Sixel画像のパレット量子化・透明マスク・Sixelエンコード（`dsh-tui-image`）とLaTeX数式レンダラー（`dsh-tui-math`） |
+| Rust実装 | Sixel画像のパレット量子化・透明マスク・Sixelエンコード（`dsh-tui-image`）、LaTeX数式レンダラー（`dsh-tui-math`）、セッションdigest・Codexロールアウト解析（`dsh-tui-session`） |
 | 対象バージョン | dsh-tui `0.22.0`、dsh `0.4.0-rc.1` |
 | ビルド | `cargo build --release --manifest-path rust/Cargo.toml` |
 | 配布 | Rustバイナリはまだnpmパッケージへ同梱していない。未ビルド環境では従来のsharp＋`sixel`経路へ自動フォールバックする |
-| 未配布 | LaTeXのWASMもまだnpmパッケージへ同梱していない。未配置環境ではTS実装へフォールバックする |
+| 未配布 | LaTeX・セッション解析のWASMもまだnpmパッケージへ同梱していない。未配置環境ではTS実装へフォールバックする |
 
 ## ファイル構成
 
 | パス | 内容 |
 | --- | --- |
-| `rust/Cargo.toml` | ワークスペース（`dsh-tui-image`と`crates/dsh-tui-math`） |
+| `rust/Cargo.toml` | ワークスペース（`dsh-tui-image`、`crates/dsh-tui-math`、`crates/dsh-tui-session`） |
 | `rust/src/main.rs` | RGBA入力の量子化・透明マスク・Sixelエンコード・バイナリプロトコル |
 | `rust/crates/dsh-tui-math/` | LaTeXパーサー・レイアウト・WebAssemblyエクスポート |
+| `rust/crates/dsh-tui-session/` | セッションログの1フレーム分のJSONL解析、digest用事実抽出、Codexロールアウトのturn/item投影 |
 | `src/ink/sixel-codec.ts` | sharpでリサイズ/合成したRGBAをRustへ渡し、量子化結果をキャッシュして、RustでSixel文字列を生成する。バイナリ未検出・失敗時は従来経路 |
 | `src/terminal-utils/latex-rust.ts` | WASMの読み込みと同期呼び出し |
 | `src/terminal-utils/latex.ts` | Rust/WASMが利用可能ならRust実装を呼び、なければTS実装へフォールバック |
+| `src/dsh-adapter/sessions/digest-rust.ts` | セッションWASMの読み込みとフレーム解析・プレビュー抽出の呼び出し |
+| `src/backends/codex/rollout-rust.ts` | CodexロールアウトWASMの読み込みとturns取得 |
 
 ## ビルド
 
@@ -32,9 +35,12 @@ cargo build --release --manifest-path rust/Cargo.toml
 
 # LaTeX数式レンダラー（WebAssembly）
 cargo build --release --target wasm32-unknown-unknown -p dsh-tui-math --manifest-path rust/Cargo.toml
+
+# セッション・Codexロールアウト解析（WebAssembly）
+cargo build --release --target wasm32-unknown-unknown -p dsh-tui-session --manifest-path rust/Cargo.toml
 ```
 
-Sixelの生成物は`rust/target/release/dsh-tui-image`、LaTeXの生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_math.wasm`。TS側は次の順でSixelバイナリを探索する。
+Sixelの生成物は`rust/target/release/dsh-tui-image`、LaTeXの生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_math.wasm`、セッション解析の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_session.wasm`。TS側は次の順でSixelバイナリを探索する。
 
 1. 環境変数`DSH_TUI_IMAGE_BIN`のパス
 2. カレントディレクトリ配下の`rust/target/release/dsh-tui-image`と`rust/target/debug/dsh-tui-image`
@@ -48,6 +54,8 @@ Sixelの生成物は`rust/target/release/dsh-tui-image`、LaTeXの生成物は`r
 | `DSH_TUI_IMAGE_RUST` | TS | `0`を設定するとRust経路を無効化し、従来のsharp＋`sixel`経路を強制する |
 | `DSH_TUI_MATH_WASM` | TS | 使用する`dsh_tui_math.wasm`のパスを明示指定 |
 | `DSH_TUI_MATH_RUST` | TS | `0`を設定するとWASM経路を無効化し、TS実装を強制する |
+| `DSH_TUI_SESSION_WASM` | TS | 使用する`dsh_tui_session.wasm`のパスを明示指定 |
+| `DSH_TUI_SESSION_RUST` | TS | `0`を設定するとWASM経路を無効化し、TS実装を強制する |
 
 ## 処理の流れ
 
@@ -112,6 +120,19 @@ dsh-tui-image encode
 - WASMが見つからない場合や`DSH_TUI_MATH_RUST=0`の場合はTS実装を使う
 - 記号・コマンド表は`src/terminal-utils/latex.ts`から生成した`rust/crates/dsh-tui-math/src/tables.rs`に保持する。TS側の表を更新した場合は同期する
 
+## セッション・Codexロールアウト解析
+
+`rust/crates/dsh-tui-session`はWebAssemblyとしてビルドし、Node側のZstandard展開とファイルI/Oはそのままに、JSONLの解析と必要な事実の抽出を担当する。
+
+- セッションdigest: 1フレーム分のJSONLから、人間のプロンプト、タイトルと出所、モデル、サブエージェントラベル、末尾タイトル・モデル、プレビュー項目を抽出する
+- セッション復旧: 逆順スキャンのフレームから最新タイトル・モデル・先頭行種別を返し、先頭プロンプト復旧では人間プロンプトの有無と本文を返す
+- 追加差分: 追記されたフレーム群から最新タイトル・モデル・ラベルと人間プロンプトの有無を集約する
+- Codexロールアウト: 全JSONLを解析し、セッションメタデータと非対応履歴を検証した上で、legacy/paginatedのturnとitemを投影する。Node側は結果のturnを既存の`replayTurns`へ渡す
+- ABI: `alloc`、`dealloc`、`analyze_head`、`analyze_tail`、`analyze_suffix`、`analyze_latest`、`analyze_first_prompt`、`preview_entries`、`codex_preview`、`result_ptr`
+- フレームの展開やJSONLの不正行は、従来の`decodeFrame`と同じくフレーム単位で失敗として扱う
+- 探索順: 環境変数`DSH_TUI_SESSION_WASM`、カレントディレクトリ配下の`rust/target/wasm32-unknown-unknown/release/dsh_tui_session.wasm`、モジュールの親ディレクトリ
+- WASMが見つからない場合や`DSH_TUI_SESSION_RUST=0`の場合はTS実装を使う
+
 ## 計測結果
 
 `node --import tsx/esm scripts/bench-sixel-encode.tsx`の実測値（ミリ秒）。
@@ -148,6 +169,13 @@ dsh-tui-image encode
 - `pnpm run verify:math-block-image`
 - `pnpm run verify:math-inline-image`
 - `DSH_TUI_IMAGE_RUST=0 pnpm run verify:terminal-images-sixel`（従来経路の確認）
+- `node --import tsx/esm scripts/verify-session-model-recovery.ts`
+- `node --import tsx/esm scripts/verify-session-emptiness.ts`
+- `node --import tsx/esm scripts/verify-session-list-metadata.ts`
+- `node --import tsx/esm scripts/verify-session-index.mjs`
+- `node --import tsx/esm scripts/verify-session-browser.mjs`
+- `node --import tsx/esm scripts/verify-session-preview.ts`（Rust/WASM経路と`DSH_TUI_SESSION_RUST=0`のTS経路）
+- 12ケースのセッションログ（spliced、画像のみ、malformed、破損末尾、復旧、プレビュー、タイトル出所など）でdigest・復旧・追記・プレビューのRustとTSの出力差分0
 
 LaTeXレンダラーは110件の入力についてRust/WASMとTS実装の出力を比較し、差分がないことを確認した。5000回実行の比較では、単純な式はほぼ同等、複雑な表示式で10〜30%程度、行列で約40%短縮した。
 
@@ -168,16 +196,18 @@ LaTeXレンダラーは110件の入力についてRust/WASMとTS実装の出力�
 
 検証では元の`dsh-tui`プロファイルを変更せず、既存の共有設定も書き換えない。Rustパッケージを更新する場合は、リポジトリを再パックして新しい検証用プロファイルへ入れ直す。
 
-## Rust化候補
+## Rust化の対象
 
-描画層はTSXのまま維持し、CPU負荷が高く描画層から切り離せる処理を優先する。
+描画層はTSXのまま維持し、CPU負荷が高く描画層から切り離せるバックエンド処理を優先する。
 
-| 優先 | 対象 | 理由 | 実装・検証の難しさ |
-| --- | --- | --- | --- |
-| 1 | セッション・トランスクリプト解析（`src/dsh-adapter/sessions/frames.ts`、`digest.ts`、`compat/sessionLog.ts`、`src/backends/claude/transcript-file.ts`、`src/backends/codex/rollout-preview.ts`） | zstdフレーム走査、大量JSONLの読み込み・パース、タイトル抽出が`/resume`や履歴復元の待ち時間になる。Rustなら必要な行だけを解析してJSオブジェクト生成を減らせる | 中。既存の検証スクリプトでパリティを確認する |
-| 2 | Markdown解析・シンタックスハイライト（`src/terminal-utils/markdown.ts`、`syntaxRuns.ts`、`cliHighlight.ts`） | 長文やストリーミング更新で`marked`と`highlight.js`の解析が繰り返される | 高。TSX側のトークン表現とテーマ色の対応を維持する必要がある |
-| 3 | テキスト幅計算・折返し（`src/ink/stringWidth.ts`、`wrap-text.ts`） | 描画中に高頻度で呼ばれる | 中〜高。1回の処理が小さく、N-API呼び出しのオーバーヘッドで利得が消える可能性がある。バッチ化できる場合のみ有効 |
-| 4 | 残りの画像処理（`src/utils/bmp.ts`など） | 既存のsharp/libvipsで大部分がネイティブ実行されるため、追加のRust化利得は小さい | 低 |
+| 優先 | 対象 | 状態 |
+| --- | --- | --- |
+| 3 | Sixel画像の量子化・透明マスク・Sixelエンコード（`src/ink/sixel-codec.ts`） | Rustバイナリで実装済み |
+| 2 | LaTeX数式レンダラー（`src/terminal-utils/latex.ts`） | Rust/WASMで実装済み |
+| 1 | セッション・CodexロールアウトのJSONL解析（`src/dsh-adapter/sessions/digest.ts`、`src/backends/codex/rollout-preview.ts`） | Rust/WASMで実装済み。Claudeのtranscript読み込みとreplayはTS実装 |
+| 4 | Markdown解析・シンタックスハイライト（`src/terminal-utils/markdown.ts`、`syntaxRuns.ts`、`cliHighlight.ts`） | 未着手 |
+| 6 | テキスト幅計算・折返し（`src/ink/stringWidth.ts`、`wrap-text.ts`） | 未着手 |
+| 7 | 残りの画像処理（`src/utils/bmp.ts`など） | 未着手 |
 
 ## 残件
 

@@ -165,15 +165,19 @@ export type LogLine = Record<string, unknown>
  * @param frames - Complete frame ranges within `buffer`.
  * @returns Parsed envelopes in log order.
  */
-export function decodeFrame(buffer: Buffer, frame: FrameRange): LogLine[] | undefined {
-  let text: string
+export function decodeFrameRaw(buffer: Buffer, frame: FrameRange): string | undefined {
   try {
-    text = zstdDecompressSync(buffer.subarray(frame.start, frame.end), {
+    return zstdDecompressSync(buffer.subarray(frame.start, frame.end), {
       maxOutputLength: MAX_DECODED_FRAME_BYTES,
     }).toString('utf8')
   } catch {
     return undefined
   }
+}
+
+export function decodeFrame(buffer: Buffer, frame: FrameRange): LogLine[] | undefined {
+  const text = decodeFrameRaw(buffer, frame)
+  if (text === undefined) return undefined
   const lines: LogLine[] = []
   for (const line of text.split('\n')) {
     if (line.length === 0) continue
@@ -275,9 +279,10 @@ export function readWindow(
  * @param window - A window whose last byte is the file's last byte.
  * @returns Log lines from the trailing frames, oldest first.
  */
+export function tailFrames(window: { buffer: Buffer; whole: boolean }): FrameRange[] {
+  return window.whole ? walkFrames(window.buffer) : resyncFrames(window.buffer)
+}
+
 export function decodeTail(window: { buffer: Buffer; whole: boolean }): LogLine[] {
-  return decodeFrames(
-    window.buffer,
-    window.whole ? walkFrames(window.buffer) : resyncFrames(window.buffer),
-  )
+  return decodeFrames(window.buffer, tailFrames(window))
 }
