@@ -5,6 +5,7 @@ use dsh_tui_text::string_width_plain;
 mod wrap;
 mod input;
 mod text;
+mod keypress;
 
 struct SyncVec(std::cell::UnsafeCell<Vec<u8>>);
 unsafe impl Sync for SyncVec {}
@@ -696,6 +697,17 @@ pub extern "C" fn parse_ansi_text(ptr: *const u8, len: usize) -> i32 {
         return -1;
     };
     finish_bytes(text::parse_ansi_text_json(text))
+}
+
+#[no_mangle]
+pub extern "C" fn parse_keypress(ptr: *const u8, len: usize, kitty_event_types: i32) -> i32 {
+    let Some(bytes) = read_bytes(ptr, len) else {
+        return -1;
+    };
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return -1;
+    };
+    finish_bytes(keypress::parse_keypress_json(text, kitty_event_types != 0))
 }
 
 #[no_mangle]

@@ -7,6 +7,7 @@
  */
 import type { AnsiCode } from '@alcalzone/ansi-tokenize'
 import type { TextStyle } from './termio/types.js'
+import type { ParsedKey } from './parse-keypress.js'
 import { Buffer } from 'node:buffer'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -37,6 +38,7 @@ interface AnsiWasmExports extends WebAssembly.Exports {
   wrap_ansi(ptr: number, len: number, columns: number, hard: number, wordWrap: number, trim: number): number
   tokenize_input(ptr: number, units: number, state: number, flush: number, x10Mouse: number, splitInputControls: number): number
   parse_ansi_text(ptr: number, len: number): number
+  parse_keypress(ptr: number, len: number, kittyEventTypes: number): number
   result_ptr(): number
 }
 
@@ -109,6 +111,7 @@ function load(): AnsiWasmExports | undefined {
       typeof exports.wrap_ansi !== 'function' ||
       typeof exports.tokenize_input !== 'function' ||
       typeof exports.parse_ansi_text !== 'function' ||
+      typeof exports.parse_keypress !== 'function' ||
       typeof exports.result_ptr !== 'function' ||
       exports.memory === undefined
     ) {
@@ -384,6 +387,29 @@ export function parseAnsiTextRust(text: string): { readonly runs: readonly RustA
       runs.push({ text: runText, style: style as TextStyle, url })
     }
     return { runs }
+  } catch {
+    return undefined
+  }
+}
+
+export function parseKeypressRust(input: string, kittyEventTypes: boolean): ParsedKey | undefined {
+  if (hasLoneSurrogate(input)) return undefined
+  const exports = load()
+  if (exports === undefined) return undefined
+  const bytes = callBytes(
+    exports,
+    (exp, ptr, len) => exp.parse_keypress(ptr, len, kittyEventTypes ? 1 : 0),
+    encoder.encode(input),
+  )
+  if (bytes === undefined) return undefined
+  try {
+    const parsed: unknown = JSON.parse(decoder.decode(bytes))
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    const record = parsed as Record<string, unknown>
+    if (record['kind'] !== 'key') return undefined
+    if (!('name' in record)) record['name'] = undefined
+    if (!('raw' in record)) record['raw'] = undefined
+    return record as unknown as ParsedKey
   } catch {
     return undefined
   }

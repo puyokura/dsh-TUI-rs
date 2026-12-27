@@ -8,6 +8,7 @@ import { Buffer } from 'buffer'
 import { fileURLToPath } from 'node:url'
 import { FOCUS_OUT, isCSIFinal, isCSIIntermediate, isCSIParam, PASTE_END, PASTE_START } from './termio/csi.js'
 import { createTokenizer, type Tokenizer } from './termio/tokenize.js'
+import { parseKeypressRust } from './ansi-rust.js'
 
 // eslint-disable-next-line no-control-regex
 const META_KEY_CODE_RE = /^(?:\x1b)([a-zA-Z0-9])$/
@@ -3097,7 +3098,7 @@ function parseX10MouseEvent(s: string): ParsedMouse | null {
   }
 }
 
-function parseKeypress(s: string = '', kittyEventTypes = false): ParsedKey {
+function parseKeypressTs(s: string = '', kittyEventTypes = false): ParsedKey {
   let parts
 
   const key: ParsedKey = {
@@ -3321,6 +3322,14 @@ function parseKeypress(s: string = '', kittyEventTypes = false): ParsedKey {
   }
 
   return key
+}
+
+function parseKeypress(s: string = '', kittyEventTypes = false): ParsedKey {
+  if (s.includes('\x1b')) {
+    const rust = parseKeypressRust(s, kittyEventTypes)
+    if (rust !== undefined) return rust
+  }
+  return parseKeypressTs(s, kittyEventTypes)
 }
 
 function createNavKey(
