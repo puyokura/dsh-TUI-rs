@@ -2,6 +2,7 @@ import emojiRegex from 'emoji-regex'
 import { eastAsianWidth } from 'get-east-asian-width'
 import stripAnsi from 'strip-ansi'
 import { getGraphemeSegmenter } from '../utils/intl.js'
+import { stringWidthSimpleRust } from './stringWidth-rust.js'
 
 const EMOJI_REGEX = emojiRegex()
 const EAW_OPTS = { ambiguousAsWide: false } as const
@@ -84,6 +85,15 @@ function stringWidthJavaScript(str: string): number {
     startIndex = 0
     width = 0
   }
+
+  // Rust/WASM handles long non-segmentation strings with the same width
+  // rules; short strings stay in JS where the call bridge would dominate.
+  // A segmentation trigger returns undefined so the JS loop below can apply
+  // Intl.Segmenter to the whole string.
+  const rustWidth = str.length - startIndex >= 256
+    ? stringWidthSimpleRust(str, startIndex)
+    : undefined
+  if (rustWidth !== undefined) return width + rustWidth
 
   // Single-pass fast path: simple Unicode (no emoji, variation selectors, or joiners).
   // Walks UTF-16 code units without per-character string allocations; falls back to

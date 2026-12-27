@@ -1,4 +1,5 @@
 import { codePointSimpleWidth, isSegmentationTrigger, stringWidth } from './stringWidth.js'
+import { truncateToWidthSimpleRust } from './stringWidth-rust.js'
 
 /**
  * Slice a string to at most `maxWidth` terminal cells, walking by code
@@ -8,6 +9,10 @@ import { codePointSimpleWidth, isSegmentationTrigger, stringWidth } from './stri
 export function truncateToWidth(text: string, maxWidth: number): string {
   const len = text.length
   if (len === 0 || maxWidth < 0) return ''
+  if (len >= 256) {
+    const kept = truncateToWidthSimpleRust(text, maxWidth)
+    if (kept !== undefined) return kept === len ? text : text.slice(0, kept)
+  }
   let width = 0
   let end = 0
   for (let i = 0; i < len; ) {

@@ -1,0 +1,123 @@
+/**
+ * Optional Rust/WebAssembly accelerator for the simple (non-segmentation)
+ * display-width path of src/ink/stringWidth.ts (rust/crates/dsh-tui-width).
+ * Input is passed as UTF-16 code units so lone surrogates keep their JS
+ * semantics. Returns undefined when the wasm module is unavailable or when
+ * the text contains a segmentation trigger, in which case the caller keeps
+ * the TS grapheme-segmentation path.
+ */
+import { Buffer } from 'node:buffer'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+interface WidthWasmExports extends WebAssembly.Exports {
+  memory: WebAssembly.Memory
+  alloc(size: number): number
+  dealloc(ptr: number, size: number): void
+  string_width_simple(ptr: number, units: number, start: number): number
+  truncate_to_width_simple(ptr: number, units: number, maxWidth: number): number
+  code_point_simple_width(cp: number): number
+}
+
+type LoaderState =
+  | { readonly kind: 'unchecked' }
+  | { readonly kind: 'ready'; readonly exports: WidthWasmExports }
+  | { readonly kind: 'unavailable' }
+
+let state: LoaderState = { kind: 'unchecked' }
+
+function findWasm(): string | undefined {
+  if (process.env.DSH_TUI_WIDTH_RUST === '0') return undefined
+  const env = process.env.DSH_TUI_WIDTH_WASM
+  if (env !== undefined && env !== '' && existsSync(env)) return env
+  const candidates: string[] = []
+  const relative = 'rust/target/wasm32-unknown-unknown/release/dsh_tui_width.wasm'
+  candidates.push(join(process.cwd(), relative))
+  try {
+    let dir = dirname(fileURLToPath(import.meta.url))
+    for (let depth = 0; depth < 8; depth += 1) {
+      candidates.push(join(dir, relative))
+      const parent = dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+  } catch {
+    // import.meta.url is unavailable in an unusual loader; cwd candidate remains.
+  }
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  return undefined
+}
+
+function load(): WidthWasmExports | undefined {
+  if (state.kind !== 'unchecked') {
+    return state.kind === 'ready' ? state.exports : undefined
+  }
+  const path = findWasm()
+  if (path === undefined) {
+    state = { kind: 'unavailable' }
+    return undefined
+  }
+  try {
+    const module = new WebAssembly.Module(readFileSync(path))
+    const instance = new WebAssembly.Instance(module, {})
+    const exports = instance.exports as WidthWasmExports
+    if (
+      typeof exports.alloc !== 'function' ||
+      typeof exports.dealloc !== 'function' ||
+      typeof exports.string_width_simple !== 'function' ||
+      exports.memory === undefined
+    ) {
+      state = { kind: 'unavailable' }
+      return undefined
+    }
+    state = { kind: 'ready', exports }
+    return exports
+  } catch {
+    state = { kind: 'unavailable' }
+    return undefined
+  }
+}
+
+export function widthRustAvailable(): boolean {
+  return load() !== undefined
+}
+
+export function truncateToWidthSimpleRust(str: string, maxWidth: number): number | undefined {
+  const exports = load()
+  if (exports === undefined || typeof exports.truncate_to_width_simple !== 'function') return undefined
+  const units = str.length
+  if (units === 0 || maxWidth < 0) return 0
+  if (maxWidth === Number.POSITIVE_INFINITY || maxWidth > units * 2 + 1) return undefined
+  const bytes = Buffer.from(str, 'utf16le')
+  const ptr = exports.alloc(bytes.byteLength)
+  try {
+    new Uint8Array(exports.memory.buffer, ptr, bytes.byteLength).set(bytes)
+    const kept = exports.truncate_to_width_simple(ptr, units, maxWidth)
+    return kept < 0 ? undefined : kept
+  } catch {
+    return undefined
+  } finally {
+    exports.dealloc(ptr, bytes.byteLength)
+  }
+}
+
+export function stringWidthSimpleRust(str: string, start: number): number | undefined {
+  const exports = load()
+  if (exports === undefined) return undefined
+  const units = str.length
+  if (start >= units) return 0
+  const bytes = Buffer.from(str, 'utf16le')
+  const ptr = exports.alloc(bytes.byteLength)
+  try {
+    new Uint8Array(exports.memory.buffer, ptr, bytes.byteLength).set(bytes)
+    const width = exports.string_width_simple(ptr, units, start)
+    return width < 0 ? undefined : width
+  } catch {
+    return undefined
+  } finally {
+    exports.dealloc(ptr, bytes.byteLength)
+  }
+}
