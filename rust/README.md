@@ -1,13 +1,13 @@
 # dsh-tui Rustバックエンド
 
-dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU負荷の高いバックエンド処理をRustへ置き換える。現在のRust実装はSixel画像の量子化・透明マスク・Sixelエンコード、LaTeX数式レンダラー、セッション・CodexロールアウトのJSONL解析・パック済み行の検証と展開、Markdown前処理とANSIラン解析、ANSIトークナイズ・グラフェム分割・スタイル差分・ANSI文字列スライス・ANSI付き折返し・ANSIテキスト解析、端末入力トークナイズ・キーシーケンス解析、表示幅計算と切り詰め、テキスト差分計算、BMP/DIBからPNGへの変換を担当する。最終更新: 2026-12-28。
+dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU負荷の高いバックエンド処理をRustへ置き換える。現在のRust実装はSixel画像の量子化・透明マスク・Sixelエンコード、LaTeX数式レンダラー、セッション・CodexロールアウトのJSONL解析・パック済み行の検証と展開、Markdown前処理とANSIラン解析、ANSIトークナイズ・グラフェム分割・スタイル差分・ANSI文字列スライス・ANSI付き折返し・ANSIテキスト解析、端末入力トークナイズ・キーシーケンス解析、表示幅計算と切り詰め、テキスト差分計算、Yogaフレックスボックスレイアウト、BMP/DIBからPNGへの変換を担当する。最終更新: 2026-12-28。
 
 ## 現在の状態
 
 | 項目 | 状態 |
 | --- | --- |
 | 描画層 | TypeScript/TSXのReact/Ink実装 |
-| Rust実装 | Sixel画像のパレット量子化・透明マスク・Sixelエンコード（`dsh-tui-image`）、LaTeX数式レンダラー（`dsh-tui-math`）、セッションdigest・Codexロールアウト解析・パック済み行展開（`dsh-tui-session`）、Markdown前処理・ANSIラン解析（`dsh-tui-markdown`）、ANSIトークナイズ・グラフェム分割・スタイル差分・ANSIスライス・ANSI付き折返し・ANSIテキスト解析・端末入力トークナイズ・キーシーケンス解析（`dsh-tui-ansi`）、表示幅計算・切り詰め（`dsh-tui-width`、共通処理は`dsh-tui-text`）、テキスト差分計算（`dsh-tui-diff`）、BMP/DIB→PNG変換（`dsh-tui-bmp`） |
+| Rust実装 | Sixel画像のパレット量子化・透明マスク・Sixelエンコード（`dsh-tui-image`）、LaTeX数式レンダラー（`dsh-tui-math`）、セッションdigest・Codexロールアウト解析・パック済み行展開（`dsh-tui-session`）、Markdown前処理・ANSIラン解析（`dsh-tui-markdown`）、ANSIトークナイズ・グラフェム分割・スタイル差分・ANSIスライス・ANSI付き折返し・ANSIテキスト解析・端末入力トークナイズ・キーシーケンス解析（`dsh-tui-ansi`）、表示幅計算・切り詰め（`dsh-tui-width`、共通処理は`dsh-tui-text`）、テキスト差分計算（`dsh-tui-diff`）、Yogaフレックスボックスレイアウト（`dsh-tui-yoga`）、BMP/DIB→PNG変換（`dsh-tui-bmp`） |
 | 対象バージョン | dsh-tui `0.23.0`、dsh `0.4.0-rc.1` |
 | ビルド | `cargo build --release --manifest-path rust/Cargo.toml` |
 | 配布 | Rustバイナリはまだnpmパッケージへ同梱していない。未ビルド環境では従来のsharp＋`sixel`経路へ自動フォールバックする |
@@ -17,7 +17,7 @@ dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU�
 
 | パス | 内容 |
 | --- | --- |
-| `rust/Cargo.toml` | ワークスペース（`dsh-tui-image`、`crates/dsh-tui-math`、`crates/dsh-tui-session`、`crates/dsh-tui-markdown`、`crates/dsh-tui-text`、`crates/dsh-tui-ansi`、`crates/dsh-tui-width`、`crates/dsh-tui-diff`、`crates/dsh-tui-bmp`） |
+| `rust/Cargo.toml` | ワークスペース（`dsh-tui-image`、`crates/dsh-tui-math`、`crates/dsh-tui-session`、`crates/dsh-tui-markdown`、`crates/dsh-tui-text`、`crates/dsh-tui-ansi`、`crates/dsh-tui-width`、`crates/dsh-tui-diff`、`crates/dsh-tui-yoga`、`crates/dsh-tui-bmp`、`vendor/yoga-layout-rs`） |
 | `rust/src/main.rs` | RGBA入力の量子化・透明マスク・Sixelエンコード・バイナリプロトコル |
 | `rust/crates/dsh-tui-math/` | LaTeXパーサー・レイアウト・WebAssemblyエクスポート |
 | `rust/crates/dsh-tui-session/` | セッションログの1フレーム分のJSONL解析、digest用事実抽出、Codexロールアウトのturn/item投影、パック済み行の検証・展開 |
@@ -26,6 +26,8 @@ dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU�
 | `rust/crates/dsh-tui-ansi/` | ANSIシーケンスのトークナイズ、スタイル縮約、グラフェム分割、ANSIスタイル差分、ANSIスライス、ANSI付き折返し、ANSIテキストのスタイル・リンク解析、端末入力のストリーミングトークナイズ、キーシーケンス解析 |
 | `rust/crates/dsh-tui-width/` | UTF-16入力の簡易幅計算、全文字列の幅計算と切り詰めのWebAssemblyエクスポート |
 | `rust/crates/dsh-tui-diff/` | jsdiff互換の行・単語差分、構造化パッチ生成、unified diffパース |
+| `rust/crates/dsh-tui-yoga/` | Yogaノードツリー・スタイル・measureコールバック・レイアウト結果のWebAssemblyエクスポート |
+| `rust/vendor/yoga-layout-rs/` | Yoga 3.2.1互換の純Rustレイアウト実装。TS版と同じ倍精度で計算するよう`f64`化し、`FitContent`のflex解決と列主軸のbasis計測をTS版に合わせて調整。`measured()`と`is_measured()`を公開 |
 | `rust/crates/dsh-tui-bmp/` | BMP/DIBの検証、画素のRGB/RGBA変換、PNGエンコード |
 | `src/ink/sixel-codec.ts` | sharpでリサイズ/合成したRGBAをRustへ渡し、量子化結果をキャッシュして、RustでSixel文字列を生成する。バイナリ未検出・失敗時は従来経路 |
 | `src/terminal-utils/latex-rust.ts` | WASMの読み込みと同期呼び出し |
@@ -40,6 +42,8 @@ dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU�
 | `src/ink/stringWidth-rust.ts` | 幅計算WASMの読み込みと幅・切り詰め呼び出し |
 | `src/utils/sliceAnsi.ts` | Rust/WASMが利用可能ならRust実装を呼び、なければTS実装へフォールバック |
 | `src/utils/diff-rust.ts` | 差分WASMの読み込みと`diffLines`/`diffWords`/`structuredPatch`/`parsePatch`のフォールバック |
+| `src/native-ts/yoga-layout/wasm.ts` | Yoga WASMの読み込み、`Node`互換API、JS measureコールバックとの橋渡し、TS版へのフォールバック |
+| `src/ink/layout/yoga.ts` | `YogaLayoutNode`をRust/WASMの`WasmNode`へ接続する |
 | `src/utils/bmp.ts` | WASMが利用可能ならRustでBMP/DIBをPNGへ変換し、なければTS実装へフォールバックする |
 
 ## ビルド
@@ -63,6 +67,9 @@ cargo build --release --target wasm32-unknown-unknown -p dsh-tui-ansi --manifest
 # テキスト差分計算（WebAssembly）
 cargo build --release --target wasm32-unknown-unknown -p dsh-tui-diff --manifest-path rust/Cargo.toml
 
+# Yogaレイアウト（WebAssembly）
+cargo build --release --target wasm32-unknown-unknown -p dsh-tui-yoga --manifest-path rust/Cargo.toml
+
 # 文字表示幅計算（WebAssembly）
 cargo build --release --target wasm32-unknown-unknown -p dsh-tui-width --manifest-path rust/Cargo.toml
 
@@ -70,7 +77,7 @@ cargo build --release --target wasm32-unknown-unknown -p dsh-tui-width --manifes
 cargo build --release --target wasm32-unknown-unknown -p dsh-tui-bmp --manifest-path rust/Cargo.toml
 ```
 
-Sixelの生成物は`rust/target/release/dsh-tui-image`、LaTeXの生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_math.wasm`、セッション解析の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_session.wasm`、Markdown補助の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_markdown.wasm`、ANSI解析の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_ansi.wasm`、差分計算の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_diff.wasm`、幅計算の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_width.wasm`、BMP変換の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_bmp.wasm`。TS側は次の順でSixelバイナリを探索する。
+Sixelの生成物は`rust/target/release/dsh-tui-image`、LaTeXの生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_math.wasm`、セッション解析の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_session.wasm`、Markdown補助の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_markdown.wasm`、ANSI解析の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_ansi.wasm`、差分計算の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_diff.wasm`、Yogaレイアウトの生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_yoga.wasm`、幅計算の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_width.wasm`、BMP変換の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_bmp.wasm`。TS側は次の順でSixelバイナリを探索する。
 
 1. 環境変数`DSH_TUI_IMAGE_BIN`のパス
 2. カレントディレクトリ配下の`rust/target/release/dsh-tui-image`と`rust/target/debug/dsh-tui-image`
@@ -92,6 +99,8 @@ Sixelの生成物は`rust/target/release/dsh-tui-image`、LaTeXの生成物は`r
 | `DSH_TUI_ANSI_RUST` | TS | `0`を設定するとWASM経路を無効化し、TS実装を強制する |
 | `DSH_TUI_DIFF_WASM` | TS | 使用する`dsh_tui_diff.wasm`のパスを明示指定 |
 | `DSH_TUI_DIFF_RUST` | TS | `0`を設定するとWASM経路を無効化し、jsdiff実装を強制する |
+| `DSH_TUI_YOGA_WASM` | TS | 使用する`dsh_tui_yoga.wasm`のパスを明示指定 |
+| `DSH_TUI_YOGA_RUST` | TS | `0`を設定するとWASM経路を無効化し、TS版Yoga実装を強制する |
 | `DSH_TUI_WIDTH_WASM` | TS | 使用する`dsh_tui_width.wasm`のパスを明示指定 |
 | `DSH_TUI_WIDTH_RUST` | TS | `0`を設定するとWASM経路を無効化し、TS実装を強制する |
 | `DSH_TUI_BMP_WASM` | TS | 使用する`dsh_tui_bmp.wasm`のパスを明示指定 |
@@ -234,6 +243,20 @@ dsh-tui-image encode
 - 探索順: 環境変数`DSH_TUI_DIFF_WASM`、カレントディレクトリ配下の`rust/target/wasm32-unknown-unknown/release/dsh_tui_diff.wasm`、モジュールの親ディレクトリ
 - WASMが見つからない場合や`DSH_TUI_DIFF_RUST=0`の場合は`diff`パッケージへフォールバックする
 
+## Yogaレイアウト
+
+`rust/crates/dsh-tui-yoga`は、Inkのレイアウトに使うYoga互換のフレックスボックス計算をWebAssemblyで担当する。レイアウト本体は`rust/vendor/yoga-layout-rs`のYoga 3.2.1互換実装を使い、TS版Yogaと同じ倍精度（`f64`）で計算する。`FitContent`コンテナのflex解決、計測パスのflexスキップ条件、列コンテナの主軸basis計測はTS版と同じ結果になるよう調整している。
+
+- ノード管理: 生成・破棄・子の挿入と削除・dirty追跡・スタイルのコピーをWebAssembly側のツリーで管理する
+- スタイル: flex-direction、flex-grow/shrink/basis、align-items/self/content、justify-content、margin・padding・border・gap、width・height・min・max、position、display、overflow、wrap、direction、aspect-ratioを扱う
+- measure: テキストなどの葉ノードはWASM import `env.js_measure(node, width, widthMode, height, heightMode, outPtr)`でJSのmeasure関数を呼び、結果を`f64`で受け取る
+- レイアウト結果: ルート配下の各ノードについて、left・top・width・height・measure幅・border・padding・marginをJSONで返し、TS側の`WasmNode.layout`へ反映する
+- ABI: `alloc`、`dealloc`、`node_create`、`node_free_recursive`、`node_insert_child`、`node_remove_child`、`node_mark_dirty`、`node_is_dirty`、`node_set_measured`、`node_set_reference_baseline`、`node_set_always_forms_containing_block`、`node_set_style_enum`、`node_set_dimension`、`node_set_flex_basis`、`node_set_flex_grow`、`node_set_flex_shrink`、`node_set_flex`、`node_set_edge_length`、`node_set_border`、`node_set_gap`、`node_set_aspect_ratio`、`node_copy_style`、`node_calculate_layout`、`get_counters`、`result_ptr`
+- 統合先: `src/native-ts/yoga-layout/wasm.ts`と`src/ink/layout/yoga.ts`。`getYogaCounters`もWASM側の計測値を返す
+- 探索順: 環境変数`DSH_TUI_YOGA_WASM`、カレントディレクトリ配下の`rust/target/wasm32-unknown-unknown/release/dsh_tui_yoga.wasm`、モジュールの親ディレクトリ
+- WASMが見つからない場合や`DSH_TUI_YOGA_RUST=0`の場合は`src/native-ts/yoga-layout/index.ts`のTS実装へフォールバックする
+- 計測: `scripts/bench-yoga.tsx`のsteadyで平均2.05ms（TS版2.98ms）、stormで平均1.62ms（TS版5.99ms）、finalで平均1.11ms（TS版3.61ms）
+
 ## BMP/DIB→PNG変換
 
 `rust/crates/dsh-tui-bmp`は、クリップボードのBMPファイルとヘッダーなしDIBをPNGへ変換する。
@@ -305,6 +328,14 @@ dsh-tui-image encode
 - `node --import tsx/esm scripts/verify-divider-width.tsx`
 - 長い文字列838ケースの`stringWidth`/`graphemeGridWidth`と、切り詰め3000ケースでRustとTSの出力差分0
 - `wrapText`のtruncate系モードは、安全文字種500ケース（10500出力）と全BMP文字混在509ケース（10689出力）でRustとTSの出力差分0
+- `node --import tsx/esm scripts/verify-text-measure-cache.ts`
+- `node --import tsx/esm scripts/verify-text-wrap-geometry.tsx`
+- `node --import tsx/esm scripts/verify-inline-shrink-to-fit.tsx`
+- `node scripts/verify-shrink.mjs`
+- `node --import tsx/esm scripts/verify-overlay-occlusion.tsx`
+- `node --import tsx/esm scripts/verify-text-paint-budget.tsx`
+- `node --import tsx/esm scripts/verify-text-viewport-paint.ts`
+- `node --import tsx/esm scripts/bench-yoga.tsx`
 - `node --import tsx/esm scripts/verify-clipboard.mjs`（Rust経路と`DSH_TUI_BMP_RUST=0`）
 - `pnpm run verify:image-downsample`（Rust経路と`DSH_TUI_BMP_RUST=0`）
 
@@ -341,6 +372,7 @@ LaTeXレンダラーは110件の入力についてRust/WASMとTS実装の出力�
 | 6 | テキスト幅計算・折返し（`src/ink/stringWidth.ts`、`wrap-text.ts`） | 全文字列の表示幅計算、`truncateToWidth`、`sliceAnsi`、`wrapAnsi`、`wrapText`のtruncate系モードをRust/WASMで実装済み |
 | 7 | 残りの画像処理（`src/utils/bmp.ts`など） | BMP/DIB→PNG変換をRust/WASMで実装済み |
 | 8 | ツールカードの差分計算（`src/components/SplitDiffView.tsx`、`approvalDiffLines.ts`、`diffPatch.ts`、`AssistantToolUseMessage.tsx`） | `diffLines`、`diffWords`、`structuredPatch`、`parsePatch`をRust/WASMで実装済み |
+| 9 | Yogaフレックスボックスレイアウト（`src/native-ts/yoga-layout/index.ts`） | ノードツリー・スタイル・measureコールバック・レイアウト計算をRust/WASMで実装済み |
 
 ## 残件
 

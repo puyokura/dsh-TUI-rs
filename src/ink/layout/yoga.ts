@@ -1,4 +1,4 @@
-import Yoga, {
+import {
   Align,
   Direction,
   Display,
@@ -10,8 +10,8 @@ import Yoga, {
   Overflow,
   PositionType,
   Wrap,
-  type Node as YogaNode,
-} from '../../native-ts/yoga-layout/index.js'
+} from '../../native-ts/yoga-layout/enums.js'
+import { createYogaNode, type YogaNode } from '../../native-ts/yoga-layout/wasm.js'
 import {
   type LayoutAlign,
   LayoutDisplay,
@@ -320,5 +320,5 @@ export class YogaLayoutNode implements LayoutNode {
  * @returns a `YogaLayoutNode` with no children, styles, or measure function.
  */
 export function createYogaLayoutNode(): LayoutNode {
-  return new YogaLayoutNode(Yoga.Node.create())
+  return new YogaLayoutNode(createYogaNode())
 }
