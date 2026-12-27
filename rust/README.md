@@ -1,13 +1,13 @@
 # dsh-tui Rustバックエンド
 
-dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU負荷の高いバックエンド処理をRustへ置き換える。現在のRust実装はSixel画像の量子化・透明マスク・Sixelエンコード、LaTeX数式レンダラー、セッション・CodexロールアウトのJSONL解析、Markdown前処理とANSIラン解析、長い文字列の表示幅計算を担当する。最終更新: 2026-12-28。
+dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU負荷の高いバックエンド処理をRustへ置き換える。現在のRust実装はSixel画像の量子化・透明マスク・Sixelエンコード、LaTeX数式レンダラー、セッション・CodexロールアウトのJSONL解析、Markdown前処理とANSIラン解析、長い文字列の表示幅計算、BMP/DIBからPNGへの変換を担当する。最終更新: 2026-12-28。
 
 ## 現在の状態
 
 | 項目 | 状態 |
 | --- | --- |
 | 描画層 | TypeScript/TSXのReact/Ink実装 |
-| Rust実装 | Sixel画像のパレット量子化・透明マスク・Sixelエンコード（`dsh-tui-image`）、LaTeX数式レンダラー（`dsh-tui-math`）、セッションdigest・Codexロールアウト解析（`dsh-tui-session`）、Markdown前処理・ANSIラン解析（`dsh-tui-markdown`）、表示幅計算（`dsh-tui-width`） |
+| Rust実装 | Sixel画像のパレット量子化・透明マスク・Sixelエンコード（`dsh-tui-image`）、LaTeX数式レンダラー（`dsh-tui-math`）、セッションdigest・Codexロールアウト解析（`dsh-tui-session`）、Markdown前処理・ANSIラン解析（`dsh-tui-markdown`）、表示幅計算（`dsh-tui-width`）、BMP/DIB→PNG変換（`dsh-tui-bmp`） |
 | 対象バージョン | dsh-tui `0.22.0`、dsh `0.4.0-rc.1` |
 | ビルド | `cargo build --release --manifest-path rust/Cargo.toml` |
 | 配布 | Rustバイナリはまだnpmパッケージへ同梱していない。未ビルド環境では従来のsharp＋`sixel`経路へ自動フォールバックする |
@@ -17,12 +17,13 @@ dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU�
 
 | パス | 内容 |
 | --- | --- |
-| `rust/Cargo.toml` | ワークスペース（`dsh-tui-image`、`crates/dsh-tui-math`、`crates/dsh-tui-session`、`crates/dsh-tui-markdown`、`crates/dsh-tui-width`） |
+| `rust/Cargo.toml` | ワークスペース（`dsh-tui-image`、`crates/dsh-tui-math`、`crates/dsh-tui-session`、`crates/dsh-tui-markdown`、`crates/dsh-tui-width`、`crates/dsh-tui-bmp`） |
 | `rust/src/main.rs` | RGBA入力の量子化・透明マスク・Sixelエンコード・バイナリプロトコル |
 | `rust/crates/dsh-tui-math/` | LaTeXパーサー・レイアウト・WebAssemblyエクスポート |
 | `rust/crates/dsh-tui-session/` | セッションログの1フレーム分のJSONL解析、digest用事実抽出、Codexロールアウトのturn/item投影 |
 | `rust/crates/dsh-tui-markdown/` | プロンプトXMLタグ除去、ANSI SGRラン解析、ハイライト結果の行分割 |
 | `rust/crates/dsh-tui-width/` | UTF-16入力の簡易表示幅計算と、幅上限での切り詰め位置計算 |
+| `rust/crates/dsh-tui-bmp/` | BMP/DIBの検証、画素のRGB/RGBA変換、PNGエンコード |
 | `src/ink/sixel-codec.ts` | sharpでリサイズ/合成したRGBAをRustへ渡し、量子化結果をキャッシュして、RustでSixel文字列を生成する。バイナリ未検出・失敗時は従来経路 |
 | `src/terminal-utils/latex-rust.ts` | WASMの読み込みと同期呼び出し |
 | `src/terminal-utils/latex.ts` | Rust/WASMが利用可能ならRust実装を呼び、なければTS実装へフォールバック |
@@ -30,6 +31,7 @@ dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU�
 | `src/backends/codex/rollout-rust.ts` | CodexロールアウトWASMの読み込みとturns取得 |
 | `src/terminal-utils/markdown-rust.ts` | MarkdownWASMの読み込みとXMLタグ除去・ANSIラン解析の呼び出し |
 | `src/ink/stringWidth-rust.ts` | 幅計算WASMの読み込みとUTF-16文字列の幅・切り詰め呼び出し |
+| `src/utils/bmp.ts` | WASMが利用可能ならRustでBMP/DIBをPNGへ変換し、なければTS実装へフォールバックする |
 
 ## ビルド
 
@@ -48,9 +50,12 @@ cargo build --release --target wasm32-unknown-unknown -p dsh-tui-markdown --mani
 
 # 文字表示幅計算（WebAssembly）
 cargo build --release --target wasm32-unknown-unknown -p dsh-tui-width --manifest-path rust/Cargo.toml
+
+# BMP/DIB→PNG変換（WebAssembly）
+cargo build --release --target wasm32-unknown-unknown -p dsh-tui-bmp --manifest-path rust/Cargo.toml
 ```
 
-Sixelの生成物は`rust/target/release/dsh-tui-image`、LaTeXの生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_math.wasm`、セッション解析の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_session.wasm`、Markdown補助の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_markdown.wasm`、幅計算の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_width.wasm`。TS側は次の順でSixelバイナリを探索する。
+Sixelの生成物は`rust/target/release/dsh-tui-image`、LaTeXの生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_math.wasm`、セッション解析の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_session.wasm`、Markdown補助の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_markdown.wasm`、幅計算の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_width.wasm`、BMP変換の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_bmp.wasm`。TS側は次の順でSixelバイナリを探索する。
 
 1. 環境変数`DSH_TUI_IMAGE_BIN`のパス
 2. カレントディレクトリ配下の`rust/target/release/dsh-tui-image`と`rust/target/debug/dsh-tui-image`
@@ -70,6 +75,8 @@ Sixelの生成物は`rust/target/release/dsh-tui-image`、LaTeXの生成物は`r
 | `DSH_TUI_MARKDOWN_RUST` | TS | `0`を設定するとWASM経路を無効化し、TS実装を強制する |
 | `DSH_TUI_WIDTH_WASM` | TS | 使用する`dsh_tui_width.wasm`のパスを明示指定 |
 | `DSH_TUI_WIDTH_RUST` | TS | `0`を設定するとWASM経路を無効化し、TS実装を強制する |
+| `DSH_TUI_BMP_WASM` | TS | 使用する`dsh_tui_bmp.wasm`のパスを明示指定 |
+| `DSH_TUI_BMP_RUST` | TS | `0`を設定するとWASM経路を無効化し、TS実装を強制する |
 
 ## 処理の流れ
 
@@ -174,6 +181,18 @@ dsh-tui-image encode
 - WASMが見つからない場合や`DSH_TUI_WIDTH_RUST=0`の場合はTS実装を使う
 - 折返し本体（`wrap-ansi`とANSIトークン処理）はTSのまま維持する
 
+## BMP/DIB→PNG変換
+
+`rust/crates/dsh-tui-bmp`は、クリップボードのBMPファイルとヘッダーなしDIBをPNGへ変換する。
+
+- 対象: 非圧縮24/32ビットのBI_RGB、BI_BITFIELDS、BI_ALPHABITFIELDS。上下どちらの向きにも対応する
+- 検証: DIBヘッダーサイズ、幅・高さ、画素数上限（1億画素）、ビット深度、圧縮方式、チャネルマスク、カラーテーブル、オフセット、画素データ長をTS実装と同じ規則で検証する
+- 画素変換: マスクからRGBを抽出してスケールし、32ビットでアルファマスクが実際に使われている場合だけRGBAとして出力する。下向きBMPは行順を反転する
+- PNG: フィルター0の行データを生成し、`flate2`でzlib圧縮、`crc32fast`でチャンクCRCを付与してPNGを組み立てる
+- ABI: `alloc`、`dealloc`、`looks_like_bitmap`、`bmp_to_png`、`result_ptr`
+- 探索順: 環境変数`DSH_TUI_BMP_WASM`、カレントディレクトリ配下の`rust/target/wasm32-unknown-unknown/release/dsh_tui_bmp.wasm`、モジュールの親ディレクトリ
+- WASMが見つからない場合や`DSH_TUI_BMP_RUST=0`の場合はTS実装を使う
+
 ## 計測結果
 
 `node --import tsx/esm scripts/bench-sixel-encode.tsx`の実測値（ミリ秒）。
@@ -232,6 +251,8 @@ dsh-tui-image encode
 - `node --import tsx/esm scripts/verify-component-wrap-exact-fill.tsx`
 - `node --import tsx/esm scripts/verify-divider-width.tsx`
 - 長い文字列838ケースの`stringWidth`/`graphemeGridWidth`と、切り詰め3000ケースでRustとTSの出力差分0
+- `node --import tsx/esm scripts/verify-clipboard.mjs`（Rust経路と`DSH_TUI_BMP_RUST=0`）
+- `pnpm run verify:image-downsample`（Rust経路と`DSH_TUI_BMP_RUST=0`）
 
 LaTeXレンダラーは110件の入力についてRust/WASMとTS実装の出力を比較し、差分がないことを確認した。5000回実行の比較では、単純な式はほぼ同等、複雑な表示式で10〜30%程度、行列で約40%短縮した。
 
@@ -263,7 +284,7 @@ LaTeXレンダラーは110件の入力についてRust/WASMとTS実装の出力�
 | 1 | セッション・CodexロールアウトのJSONL解析（`src/dsh-adapter/sessions/digest.ts`、`src/backends/codex/rollout-preview.ts`） | Rust/WASMで実装済み。Claudeのtranscript読み込みとreplayはTS実装 |
 | 4 | Markdown解析・シンタックスハイライト（`src/terminal-utils/markdown.ts`、`syntaxRuns.ts`、`cliHighlight.ts`） | プロンプトXMLタグ除去とANSIラン解析をRust/WASMで実装済み。markedとhighlight.js本体はTS |
 | 6 | テキスト幅計算・折返し（`src/ink/stringWidth.ts`、`wrap-text.ts`） | 長い文字列の表示幅計算と`truncateToWidth`をRust/WASMで実装済み。`wrap-ansi`による折返し本体はTS |
-| 7 | 残りの画像処理（`src/utils/bmp.ts`など） | 未着手 |
+| 7 | 残りの画像処理（`src/utils/bmp.ts`など） | BMP/DIB→PNG変換をRust/WASMで実装済み |
 
 ## 残件
 

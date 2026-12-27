@@ -8,6 +8,9 @@
  * "format unsupported" path.
  */
 
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { crc32, deflate, constants } from 'node:zlib'
 import { promisify } from 'node:util'
 
@@ -79,7 +82,117 @@ const DIB_HEADER_SIZES = new Set([12, 40, 52, 56, 64, 108, 124])
  * {@link bmpToPng} still does the real validation, so a false positive costs
  * one refused conversion and nothing else.
  */
+interface BmpWasmExports extends WebAssembly.Exports {
+  memory: WebAssembly.Memory
+  alloc(size: number): number
+  dealloc(ptr: number, size: number): void
+  looks_like_bitmap(ptr: number, len: number): number
+  bmp_to_png(ptr: number, len: number): number
+  result_ptr(): number
+}
+
+type LoaderState =
+  | { readonly kind: 'unchecked' }
+  | { readonly kind: 'ready'; readonly exports: BmpWasmExports }
+  | { readonly kind: 'unavailable' }
+
+let state: LoaderState = { kind: 'unchecked' }
+
+function findWasm(): string | undefined {
+  if (process.env.DSH_TUI_BMP_RUST === '0') return undefined
+  const env = process.env.DSH_TUI_BMP_WASM
+  if (env !== undefined && env !== '' && existsSync(env)) return env
+  const candidates: string[] = []
+  const relative = 'rust/target/wasm32-unknown-unknown/release/dsh_tui_bmp.wasm'
+  candidates.push(join(process.cwd(), relative))
+  try {
+    let dir = dirname(fileURLToPath(import.meta.url))
+    for (let depth = 0; depth < 8; depth += 1) {
+      candidates.push(join(dir, relative))
+      const parent = dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+  } catch {
+    // import.meta.url is unavailable in an unusual loader; cwd candidate remains.
+  }
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  return undefined
+}
+
+function load(): BmpWasmExports | undefined {
+  if (state.kind !== 'unchecked') {
+    return state.kind === 'ready' ? state.exports : undefined
+  }
+  const path = findWasm()
+  if (path === undefined) {
+    state = { kind: 'unavailable' }
+    return undefined
+  }
+  try {
+    const module = new WebAssembly.Module(readFileSync(path))
+    const instance = new WebAssembly.Instance(module, {})
+    const exports = instance.exports as BmpWasmExports
+    if (
+      typeof exports.alloc !== 'function' ||
+      typeof exports.dealloc !== 'function' ||
+      typeof exports.looks_like_bitmap !== 'function' ||
+      typeof exports.bmp_to_png !== 'function' ||
+      typeof exports.result_ptr !== 'function' ||
+      exports.memory === undefined
+    ) {
+      state = { kind: 'unavailable' }
+      return undefined
+    }
+    state = { kind: 'ready', exports }
+    return exports
+  } catch {
+    state = { kind: 'unavailable' }
+    return undefined
+  }
+}
+
+function bmpRustAvailable(): boolean {
+  return load() !== undefined
+}
+
+function looksLikeBitmapRust(bytes: Uint8Array): boolean | undefined {
+  const exports = load()
+  if (exports === undefined) return undefined
+  const ptr = exports.alloc(bytes.byteLength)
+  try {
+    if (bytes.byteLength > 0) new Uint8Array(exports.memory.buffer, ptr, bytes.byteLength).set(bytes)
+    return exports.looks_like_bitmap(ptr, bytes.byteLength) !== 0
+  } catch {
+    return undefined
+  } finally {
+    exports.dealloc(ptr, bytes.byteLength)
+  }
+}
+
+function bmpToPngRust(bmp: Uint8Array): Buffer | null | undefined {
+  const exports = load()
+  if (exports === undefined) return undefined
+  const ptr = exports.alloc(bmp.byteLength)
+  try {
+    if (bmp.byteLength > 0) new Uint8Array(exports.memory.buffer, ptr, bmp.byteLength).set(bmp)
+    const length = exports.bmp_to_png(ptr, bmp.byteLength)
+    if (length <= 0) return null
+    const pointer = exports.result_ptr()
+    const result = new Uint8Array(exports.memory.buffer, pointer, length)
+    return Buffer.from(result)
+  } catch {
+    return undefined
+  } finally {
+    exports.dealloc(ptr, bmp.byteLength)
+  }
+}
+
 export function looksLikeBitmap(bytes: Uint8Array): boolean {
+  const rust = looksLikeBitmapRust(bytes)
+  if (rust !== undefined) return rust
   if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) return true
   if (bytes.length < 16) return false
   const headerSize = (bytes[0]! | (bytes[1]! << 8) | (bytes[2]! << 16) | (bytes[3]! << 24)) >>> 0
@@ -101,6 +214,8 @@ export function looksLikeBitmap(bytes: Uint8Array): boolean {
  *   unsupported layout (palettes, RLE, 16-bit, OS/2 core header).
  */
 export async function bmpToPng(bmp: Buffer): Promise<Buffer | null> {
+  const rust = bmpToPngRust(bmp)
+  if (rust !== undefined) return rust
   const hasFileHeader = bmp.length >= 14 && bmp[0] === 0x42 && bmp[1] === 0x4d
   const dib = hasFileHeader ? 14 : 0
   if (bmp.length < dib + 40) return null
