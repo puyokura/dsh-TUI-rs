@@ -11,18 +11,18 @@ pub struct WrapOptions {
     pub trim: bool,
 }
 
-enum AnsiMatch {
+pub(crate) enum AnsiMatch {
     Sgr(String),
     Link { parameters: String, uri: String },
     Other,
 }
 
-struct MatchInfo {
+pub(crate) struct MatchInfo {
     end: usize,
     kind: AnsiMatch,
 }
 
-enum Segment<'a> {
+pub(crate) enum Segment<'a> {
     Plain(&'a str),
     Escape(&'a str),
 }
@@ -136,7 +136,7 @@ fn match_ansi_at(text: &str, index: usize) -> Option<MatchInfo> {
     None
 }
 
-fn for_each_segment<'a>(text: &'a str, mut callback: impl FnMut(Segment<'a>)) {
+pub(crate) fn for_each_segment<'a>(text: &'a str, mut callback: impl FnMut(Segment<'a>)) {
     let mut plain_start = 0usize;
     let mut index = 0usize;
     while index < text.len() {

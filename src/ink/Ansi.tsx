@@ -3,6 +3,7 @@ import Link from './components/Link.js'
 import Text from './components/Text.js'
 import type { Color } from './styles.js'
 import { Parser, type Color as TerminalColor, type TextStyle } from './termio.js'
+import { parseAnsiTextRust } from './ansi-rust.js'
 
 type Props = { children: string; dimColor?: boolean }
 
@@ -29,6 +30,18 @@ export const Ansi = React.memo(function Ansi({ children, dimColor = false }: Pro
   if (typeof children !== 'string') return <Text dim={dimColor}>{String(children)}</Text>
   if (!children) return null
   if (!children.includes('\x1b')) return <Text dim={dimColor}>{children}</Text>
+
+  const parsedRust = parseAnsiTextRust(children)
+  if (parsedRust !== undefined) {
+    const content: ReactNode[] = []
+    for (const run of parsedRust.runs) {
+      if (!run.text) continue
+      const node = styledRun(run.text, run.style, dimColor)
+      content.push(run.url !== null ? <Link key={content.length} url={run.url}>{node}</Link>
+        : <React.Fragment key={content.length}>{node}</React.Fragment>)
+    }
+    return content.length ? <Text dim={dimColor}>{content}</Text> : null
+  }
 
   const content: ReactNode[] = []
   let url: string | undefined

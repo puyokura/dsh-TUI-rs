@@ -6,6 +6,7 @@
  * malformed, so callers keep the TypeScript implementation.
  */
 import type { AnsiCode } from '@alcalzone/ansi-tokenize'
+import type { TextStyle } from './termio/types.js'
 import { Buffer } from 'node:buffer'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -35,6 +36,7 @@ interface AnsiWasmExports extends WebAssembly.Exports {
   slice_ansi(ptr: number, len: number, start: number, end: number, hasEnd: number): number
   wrap_ansi(ptr: number, len: number, columns: number, hard: number, wordWrap: number, trim: number): number
   tokenize_input(ptr: number, units: number, state: number, flush: number, x10Mouse: number, splitInputControls: number): number
+  parse_ansi_text(ptr: number, len: number): number
   result_ptr(): number
 }
 
@@ -106,6 +108,7 @@ function load(): AnsiWasmExports | undefined {
       typeof exports.slice_ansi !== 'function' ||
       typeof exports.wrap_ansi !== 'function' ||
       typeof exports.tokenize_input !== 'function' ||
+      typeof exports.parse_ansi_text !== 'function' ||
       typeof exports.result_ptr !== 'function' ||
       exports.memory === undefined
     ) {
@@ -338,5 +341,50 @@ export function tokenizeInputRust(
     return undefined
   } finally {
     exports.dealloc(dataPtr, dataBytes.byteLength)
+  }
+}
+
+export interface RustAnsiTextRun {
+  readonly text: string
+  readonly style: TextStyle
+  readonly url: string | null
+}
+
+export function parseAnsiTextRust(text: string): { readonly runs: readonly RustAnsiTextRun[] } | undefined {
+  if (hasLoneSurrogate(text)) return undefined
+  const exports = load()
+  if (exports === undefined) return undefined
+  const bytes = callBytes(
+    exports,
+    (exp, ptr, len) => exp.parse_ansi_text(ptr, len),
+    encoder.encode(text),
+  )
+  if (bytes === undefined) return undefined
+  try {
+    const parsed: unknown = JSON.parse(decoder.decode(bytes))
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    const rawRuns = (parsed as Record<string, unknown>)['runs']
+    if (!Array.isArray(rawRuns)) return undefined
+    const runs: RustAnsiTextRun[] = []
+    for (const item of rawRuns) {
+      if (item === null || typeof item !== 'object' || Array.isArray(item)) return undefined
+      const record = item as Record<string, unknown>
+      const runText = record['text']
+      const style = record['style']
+      const url = record['url']
+      if (
+        typeof runText !== 'string' ||
+        style === null ||
+        typeof style !== 'object' ||
+        Array.isArray(style) ||
+        (url !== null && typeof url !== 'string')
+      ) {
+        return undefined
+      }
+      runs.push({ text: runText, style: style as TextStyle, url })
+    }
+    return { runs }
+  } catch {
+    return undefined
   }
 }
