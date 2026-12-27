@@ -40,14 +40,12 @@ export interface Config {
   /** Existing session to attach; a fresh session is created when absent. */
   sessionId?: string
   /** Agent backend the session runs on: `dsh` (default), the DeepSeek
-   *  Harness agent; `claude`, the experimental Claude Agent backend driving
-   *  the local Claude CLI through the Claude Agent SDK (optional peer
-   *  `@anthropic-ai/claude-agent-sdk`); `codex`, the experimental Codex
-   *  backend driving the user's own `codex` CLI over `codex app-server`.
+   *  Harness agent; ACP presets (`acp-agy`, `acp-opencode`, `acp-gemini`,
+   *  `acp-qwen`, `acp-pi`), or an installed plugin backend.
    *  `dsh-tui --backend <id>` sets it through `DSH_TUI_BACKEND`.
    *
    *  A plain `string` on purpose: this is the **input** surface, so an embedder
-   *  writing `{ backend: 'codex' }` keeps compiling. The schema normalizes syntax;
+   *  writing a backend id keeps compiling. The schema normalizes syntax;
    *  the boot checks registry membership after assembling installed bundles.
    *  The `BackendId` brand stays inside the package, where it guards session
    *  refs and `~/.dsh-tui/backends/<id>/` paths. Declaring the
@@ -93,8 +91,8 @@ export interface Config {
    *  face. An unknown value falls back to `daily`. */
   splashFont?: SplashFontSetting
   /** Brand look of the splash and theme (settings `dsh-tui.brand`): `auto`
-   *  (the default) follows the active backend — Claude boots orange;
-   *  `deepseek`/`claude` pin one look. Junk normalizes to `auto`. */
+   *  (the default) follows the active backend — DSH/ACP use the DeepSeek look;
+   *  fixed values pin one look. Junk normalizes to `auto`. */
   brand?: BrandSetting
   /** Swap the header's pixel whale for the static maid portrait. */
   whaleGirl?: boolean
@@ -320,7 +318,7 @@ export function normalizeBackendChoice(value: unknown): KernelBackendId | undefi
 export const Config: Schema<Config, RuntimeConfig<Config>> = editableConfig<Config>(Schema.object({
   sessionId: Schema.string().required(false),
   // A transform, not a union: the row reads `DSH_TUI_BACKEND`, and a stray
-  // export (`Claude`, a typo) must not fail the whole boot — case and blanks
+  // export (a typo) must not fail the whole boot — case and blanks
   // are normalized here and the id-shape gate drops junk. Cordis validates
   // before `apply` assembles installed backends: membership must wait until
   // after that discovery, or a third-party Config choice is erased.

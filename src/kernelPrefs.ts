@@ -1,6 +1,6 @@
 /**
  * The kernel last picked in the launchpad kernel selector, at
- * `~/.dsh-tui/kernel.json` (`{ "backend": "claude" }`). It is only the
+ * `~/.dsh-tui/kernel.json` (`{ "backend": "acp-agy" }`). It is only the
  * default for the next launch: `dsh-tui --backend`, the Config row and
  * DSH_TUI_BACKEND all win over it. Boot only reads it; the selector's accept
  * path is the only writer, so an explicit `--backend` launch does not change
@@ -23,7 +23,7 @@ import { DATA_DIR } from './utils/paths.js'
  * `src/dsh-adapter/backend-registry.ts` (which the launcher cannot import when
  * it runs without compiled modules, hence the mirrored copy in `bin/dsh-tui.js`).
  */
-export const BUILTIN_BACKEND_IDS = ['dsh', 'claude', 'codex'] as const
+export const BUILTIN_BACKEND_IDS = ['dsh'] as const
 
 /**
  * An id that passed the id-syntax gate (the rule and the brand live in
@@ -121,7 +121,7 @@ export function writeKernelPrefs(
  * The kernel this one boot must land on, set by a kernel switch (restartTui's
  * backend option) and by the launcher's crash retry. Boot deletes it from
  * process.env as soon as it reads it. Unlike DSH_TUI_BACKEND it ranks above
- * the Config row: with `backend: dsh` in the config, a switch to claude would
+ * the Config row: with `backend: dsh` in the config, a switch to an ACP kernel would
  * otherwise restart straight back onto dsh. Ordinary launches keep
  * config > env > remembered choice.
  */

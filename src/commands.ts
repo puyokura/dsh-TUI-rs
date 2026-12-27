@@ -132,10 +132,8 @@ export const LOCAL_COMMANDS: LocalCommand[] = [
   // Help / exit
   { name: 'help', description: 'Show shortcuts and commands' },
   { name: 'tips', description: 'Show usage tips and shortcuts' },
-  { name: 'kernel', description: 'Choose or switch the kernel dsh-tui runs on (DSH, Codex, Claude or ACP)' },
+  { name: 'kernel', description: 'Choose or switch the kernel dsh-tui runs on (DSH or ACP)' },
   { name: 'dsh', description: 'Switch to the DSH kernel (restarts into a new session)' },
-  { name: 'codex', description: 'Switch to the Codex kernel (restarts into a new session)' },
-  { name: 'claude', description: 'Switch to the Claude kernel (restarts into a new session)' },
   { name: 'acp', description: 'Open ACP kernels or switch directly (/acp <agy|opencode|gemini|qwen|pi|id>)' },
   { name: 'agy', description: 'Switch to the Antigravity (ACP) kernel (restarts into a new session)' },
   { name: 'pi', description: 'Switch to the Pi (ACP) kernel (restarts into a new session)' },
@@ -162,8 +160,7 @@ export const BACKEND_PERMISSION_COMMAND: LocalCommand = {
 }
 
 /**
- * `/channel` as a channels-capable backend serves it (the Claude backend's
- * relay channel profiles, backends/claude/channels.ts). Like /permission,
+ * `/channel` as a channels-capable backend serves it. Like /permission,
  * deliberately NOT a LOCAL_COMMANDS entry: the command must appear only on a
  * backend that declares the typed `channels` capability — a DSH session
  * (every built-in) and other backends never list it, so typing `/channel`
@@ -212,7 +209,7 @@ const LOCAL_COMMAND_REQUIREMENTS: ReadonlyMap<string, LocalCommandRequirement> =
   ['connect', 'any'], ['update', 'any'], ['export', 'any'], ['copy', 'any'], ['panel', 'any'],
   // The composition root serves these by respawning the process, so every
   // backend offers them, including the direct kernel shortcuts.
-  ['kernel', 'any'], ['dsh', 'any'], ['codex', 'any'], ['claude', 'any'], ['acp', 'any'], ['agy', 'any'], ['pi', 'any'], ['restart', 'any'],
+  ['kernel', 'any'], ['dsh', 'any'], ['acp', 'any'], ['agy', 'any'], ['pi', 'any'], ['restart', 'any'],
   ['compact', 'compact'], ['resume', 'resume'], ['home', 'resume'], ['agentview', 'resume'],
   ['bg', 'resume'], ['background', 'resume'], ['rewind', 'rewind'], ['fork', 'fork'],
   ['model', 'models'], ['effort', 'effort'], ['agents', 'subagents'], ['jobs', 'tasks'], ['mcp', 'mcp'],
@@ -301,7 +298,7 @@ const BOOT_SAFE_COMMAND_NAMES: ReadonlySet<string> = new Set([
   'exit', 'quit', 'q',
   'help', 'tips',
   'theme', 'lang', 'vim',
-  'kernel', 'dsh', 'codex', 'claude', 'acp', 'agy', 'pi',
+  'kernel', 'dsh', 'acp', 'agy', 'pi',
   'deepseek',
   // Opening a session by hand: the retry after a failed startup open. Run
   // while the open is still going, the binding drops the startup candidate.
@@ -363,8 +360,6 @@ export const WORKING_GATE_NOTICES = {
   // manages or switches to a profile that needs a process restart).
   kernel: 'kernel-switch-while-working',
   dsh: 'kernel-switch-while-working',
-  codex: 'kernel-switch-while-working',
-  claude: 'kernel-switch-while-working',
   acp: 'kernel-switch-while-working',
   agy: 'kernel-switch-while-working',
   pi: 'kernel-switch-while-working',

@@ -79,8 +79,4 @@ checks += 1
 for (const limit of [0, 1.5]) assert.throws(() => previewLimit(limit), RangeError, 'an event budget must be a finite positive integer')
 checks += 1
 
-const { verifyClaudeSessionPreview } = await import('./lib/claude-preview-checks.js')
-const { verifyCodexSessionPreview } = await import('./lib/codex-preview-checks.js')
-checks += await verifyClaudeSessionPreview()
-checks += await verifyCodexSessionPreview()
 console.log(`verify-session-preview OK (${checks} checks)`)

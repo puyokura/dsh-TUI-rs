@@ -360,45 +360,6 @@ try {
   await pendingOlder
   check('cross-channel reload: older completion cannot overwrite the newer store snapshot', ids(readListingSnapshot(crossKey)), ['new-channel'])
 
-  // The declared key is the one place a relative configured root could point
-  // first paint at another store, so the real backends answer instead of a
-  // fixture. Path case stays part of the key: Windows can host case-sensitive
-  // directories, and an alias miss is safer than another store's rows.
-  {
-    const { codexBackend } = await import('../src/backends/codex/backend.js')
-    const { claudeBackend } = await import('../src/backends/claude/backend.js')
-    const { readListingSnapshot: readProviderSnapshot } = await import('../src/dsh-adapter/sessions/snapshot.js')
-    const saved = {
-      CODEX_HOME: process.env.CODEX_HOME,
-      CODEX_SQLITE_HOME: process.env.CODEX_SQLITE_HOME,
-      CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
-    }
-    const keyOf = (backend: { catalog?: SessionCatalog }): string | undefined => backend.catalog?.snapshotKey?.()
-    try {
-      process.env.CODEX_HOME = join(home, '.codex')
-      check('codex: an absolute CODEX_HOME yields a store-scoped key', typeof keyOf(codexBackend), 'string')
-      process.env.CLAUDE_CONFIG_DIR = join(home, 'claude')
-      check('claude: an absolute CLAUDE_CONFIG_DIR yields a store-scoped key', typeof keyOf(claudeBackend), 'string')
-      process.env.CODEX_HOME = join('relative', 'codex')
-      check('codex: a relative CODEX_HOME declines the snapshot', keyOf(codexBackend), undefined)
-      delete process.env.CODEX_HOME
-      process.env.CODEX_SQLITE_HOME = join('relative', 'sqlite')
-      check('codex: a relative CODEX_SQLITE_HOME declines the snapshot', keyOf(codexBackend), undefined)
-      delete process.env.CODEX_SQLITE_HOME
-      process.env.CLAUDE_CONFIG_DIR = join('relative', 'claude')
-      check('claude: a relative CLAUDE_CONFIG_DIR declines the snapshot', keyOf(claudeBackend), undefined)
-      process.env.CLAUDE_CONFIG_DIR = join(home, 'Stores', 'Claude')
-      const exactCase = keyOf(claudeBackend)
-      process.env.CLAUDE_CONFIG_DIR = join(home, 'stores', 'claude')
-      check('claude: the key keeps the exact path case', keyOf(claudeBackend) !== exactCase, true)
-      check('dsh: a relative provider root declines the snapshot', readProviderSnapshot({ name: 'session-persistence-jsonl', config: { root: join('relative', 'root') } }), undefined)
-    } finally {
-      for (const [name, value] of Object.entries(saved)) {
-        if (value === undefined) delete process.env[name]
-        else process.env[name] = value
-      }
-    }
-  }
   console.log(`verify-backend-list-snapshot OK (${checks} checks)`)
 } finally {
   for (const item of channels) item.releaseContributions()

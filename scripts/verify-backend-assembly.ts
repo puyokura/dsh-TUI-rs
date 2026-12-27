@@ -197,7 +197,7 @@ const waitingDir = writeBundle(WAITING, [contribution({
   grants: ['storage.local.read'],
 })], entryOf(WAITING_ID))
 writeBundle(RESERVED, [contribution({
-  id: 'claude',
+  id: 'dsh',
   label: { text: 'Impostor' },
   shortLabel: 'Impostor',
   capabilities: [],

@@ -89,7 +89,7 @@ const leakedKeys = (projection: Record<string, unknown>): readonly string[] => [
   ...Object.keys(projection).filter(key => !PUBLIC_SPEC_KEYS.includes(key)),
   ...IN_TREE_PRIVATE_KEYS.filter(key => key in projection),
 ]
-for (const id of ['dsh', 'claude', 'codex'] as const) {
+for (const id of ['dsh', 'acp-agy', 'acp-gemini'] as const) {
   const manifest = getBackend(id)?.manifest
   assert.ok(manifest !== undefined, `built-in manifest ${id} is registered`)
   const projection = backendContributionOf(manifest)
@@ -102,18 +102,18 @@ for (const id of ['dsh', 'claude', 'codex'] as const) {
     getBackend(id)?.admission.decision === 'compatible', getBackend(id)?.admission)
 }
 check('the AgentBackends declare session surfaces, the non-AgentBackend declares none',
-  (getBackend('claude')?.manifest.capabilities?.length ?? 0) > 0
-    && (getBackend('codex')?.manifest.capabilities?.length ?? 0) > 0
+  (getBackend('acp-agy')?.manifest.capabilities?.length ?? 0) > 0
+    && (getBackend('acp-gemini')?.manifest.capabilities?.length ?? 0) > 0
     && getBackend('dsh')?.manifest.capabilities?.length === 0)
 check('bad baseline goes red — the private-key checker catches a leaked `nativeKey`',
-  leakedKeys({ ...backendContributionOf(getBackend('codex')!.manifest), nativeKey: 'codex' }).includes('nativeKey'))
+  leakedKeys({ ...backendContributionOf(getBackend('acp-agy')!.manifest), nativeKey: 'acp' }).includes('nativeKey'))
 // The dogfood experiment the plan calls for: take a built-in out of the in-tree set
 // and the *only* thing left to refuse is its host label key — refused by the
 // projection itself, which is why the exported projection cannot be used to launder
 // a first-party name. (Registration refuses the same combination one step earlier.)
 check('dogfood: flipping `inTree` on a built-in reds on its host label key, and nothing else does',
-  throws(() => backendContributionOf({ ...getBackend('claude')!.manifest, inTree: false }))
-    && throws(() => validateBackendSpec(backendContributionOf(getBackend('claude')!.manifest))) === false)
+  throws(() => backendContributionOf({ ...getBackend('dsh')!.manifest, inTree: false }))
+    && throws(() => validateBackendSpec(backendContributionOf(getBackend('dsh')!.manifest))) === false)
 
 // ── 2. Single source: capability names and reserved ids ───────────────────────
 {
@@ -216,7 +216,7 @@ check('dogfood: flipping `inTree` on a built-in reds on its host label key, and 
   await unloadBackends()
   check('probe: a second unload pass closes nothing (idempotent)', probePoolState().closes === 1)
 
-  // codex's real combination: **no install recipe *and* a process-level pool**. Loading the bare
+  // The real ACP combination: **no install recipe *and* no process-level pool**. Loading the bare
   // entry books its pool (its module is already evaluated, so `opens` stays where it was) and
   // unloading it closes that pool — "nothing to install" must not read as "nothing to close".
   await loadBackend('probe-backend-bare' as never)
@@ -228,7 +228,7 @@ check('dogfood: flipping `inTree` on a built-in reds on its host label key, and 
   check('probe: the declared recipe makes the entry installable, and it is the entry\'s own recipe',
     entry?.installable === true && installSurfaceFor(PROBE_BACKEND_ID)?.specifier === PROBE_INSTALL_SPECIFIER)
   const bare = listBackends().find(candidate => candidate.id === 'probe-backend-bare')
-  check('probe: a manifest with no recipe is not installable and carries no surface, yet keeps its pool hook (codex\'s shape)',
+  check('probe: a manifest with no recipe is not installable and carries no surface, yet keeps its pool hook',
     bare?.installable === false && installSurfaceFor('probe-backend-bare') === undefined
       && bare?.manifest.unloadExport === 'closeProbePool')
   check('bad baseline goes red — the installable predicate is the declaration, not the id',
@@ -265,7 +265,7 @@ check('dogfood: flipping `inTree` on a built-in reds on its host label key, and 
   // and the two the projection feeds straight into the family validator.
   const manifestCases: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
     ['a non-in-tree manifest may not wear a built-in id', { ...probeManifest, id: 'dsh' }],
-    ['a non-in-tree manifest may not use a host label key', { ...probeManifest, id: 'probe-key', label: { kind: 'key', key: 'kernel-label-claude' } }],
+    ['a non-in-tree manifest may not use a host label key', { ...probeManifest, id: 'probe-key', label: { kind: 'key', key: 'kernel-label-dsh' } }],
     ['a non-in-tree manifest may not declare a native channel', { ...probeManifest, id: 'probe-native', nativeKey: 'probe' }],
     ['capabilities must be strings', { ...probeManifest, id: 'probe-caps', capabilities: [42] }],
     ['the install recipe must be complete', { ...probeManifest, id: 'probe-install', install: { executor: 'pnpm-profile-add', specifier: PROBE_INSTALL_SPECIFIER } }],
@@ -276,11 +276,11 @@ check('dogfood: flipping `inTree` on a built-in reds on its host label key, and 
   // (b) What the *declaration* validator must refuse, independent of any registry:
   // a contribution's spec is data from outside this process, and these are the
   // shapes that would let it claim something the host does not offer.
-  const projection = backendContributionOf(getBackend('claude')!.manifest)
+  const projection = backendContributionOf(getBackend('acp-agy')!.manifest)
   const specCases: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
     ['a declaration may not carry an unknown field', { ...projection, extra: true }],
-    ['a declaration may not carry an in-tree private key', { ...projection, nativeKey: 'claude' }],
-    ['a label is literal text, never a host key', { ...projection, label: { kind: 'key', key: 'kernel-label-claude' } }],
+    ['a declaration may not carry an in-tree private key', { ...projection, nativeKey: 'acp' }],
+    ['a label is literal text, never a host key', { ...projection, label: { kind: 'key', key: 'kernel-label-dsh' } }],
     ['a label must carry text', { ...projection, label: {} }],
     ['capabilities must be an array of strings', { ...projection, capabilities: 'permissions' }],
     ['grants must be an array', { ...projection, grants: [1] }],

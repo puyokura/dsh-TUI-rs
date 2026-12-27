@@ -624,7 +624,7 @@ export function Chat({
    */
   onRestartFreshSession?: (notice: string) => void
   /**
-   * Claude 内核探测（组合根注入；Chat 不 import 任何具体后端）。首次需要时
+   * 内核探测（组合根注入；Chat 不 import 任何具体后端）。首次需要时
    * 调一次并缓存结果；探测失败按「未安装」处理。
    */
   onProbeKernels?: () => Promise<Record<string, KernelStatus>>
@@ -1215,7 +1215,7 @@ export function Chat({
    * "点了没反应"，状态还滞留着、等界面关掉才突然弹出来。默认收，白名单只留给覆盖层。
    */
   const overlayCommandNames = React.useMemo(
-    () => new Set(['model', 'effort', 'plan', 'preset', 'permission', 'kernel', 'dsh', 'codex', 'claude', 'acp', 'agy', 'pi']),
+    () => new Set(['model', 'effort', 'plan', 'preset', 'permission', 'kernel', 'dsh', 'acp', 'agy', 'pi']),
     [],
   )
   /**
@@ -4810,8 +4810,6 @@ export function Chat({
         setHelpOpen(false)
         return pickKernelById('acp-pi', onTransition).then(() => true)
       case 'dsh':
-      case 'codex':
-      case 'claude':
         setHelpOpen(false)
         return pickKernelById(name, onTransition).then(() => true)
       case 'restart':
@@ -7467,7 +7465,7 @@ export function Chat({
       ),
       updateAvailable: launchpadUpdateAvailable,
       starDue: launchpadStarDue,
-      // 内核入口带名（「内核 · Claude」）：backendId 是内核身份的唯一来源，
+      // 内核入口带名（「内核 · ACP」）：backendId 是内核身份的唯一来源，
       // 名字取同一份选择器目录里的短品牌名（manifest 的 shortLabel）。
       backendId: kernelCurrentId,
       backendLabel: kernelCurrentOption?.shortLabel,

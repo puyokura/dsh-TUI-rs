@@ -772,28 +772,18 @@ export async function verifyAcpUpgrades(): Promise<number> {
       }
     }
 
-    // ── 8. src/agent-backends.ts export contract (19 original + 13 CLI discovery) + dynamic spec.env Proxy / spec.args getter + inputConcurrency & pending.changed ──
+    // ── 8. src/agent-backends.ts export contract (9 backend exports + 14 CLI discovery) + dynamic spec.env Proxy / spec.args getter + inputConcurrency & pending.changed ──
     {
       const frozenOriginalExports = [
         'ACP_PRESETS',
-        'CLAUDE_SDK_VERSION',
         'channelProfileSlug',
         'channelTokenRef',
-        'claudeBackend',
-        'closeAllCodexHubs',
-        'codexBackend',
         'createAcpBackend',
         'fileChannelTokens',
-        'fileClaudeChannels',
-        'fileClaudePrefs',
-        'fileCodexChannels',
-        'fileCodexPrefs',
         'instructionFile',
         'instructionFileSave',
         'inventory',
         'openAgyAuthentication',
-        'useClaudeSdkModule',
-        'validateCodexBaseUrl',
       ]
       const cliDiscoveryExports = [
         'discoverExecutable',
@@ -813,8 +803,8 @@ export async function verifyAcpUpgrades(): Promise<number> {
       ]
       const expectedExports = [...frozenOriginalExports, ...cliDiscoveryExports].sort()
       const actualExports = Object.keys(agentBackends).sort()
-      assert.deepEqual(actualExports, expectedExports, 'src/agent-backends.ts keeps all 19 frozen value exports plus the 14 CLI discovery exports')
-      ok(frozenOriginalExports.every(name => actualExports.includes(name)), 'src/agent-backends.ts retains all 19 frozen original value symbols')
+      assert.deepEqual(actualExports, expectedExports, 'src/agent-backends.ts keeps all 9 backend value exports plus the 14 CLI discovery exports')
+      ok(frozenOriginalExports.every(name => actualExports.includes(name)), 'src/agent-backends.ts retains all 9 backend value symbols')
       ok(typeof agentBackends.createAcpBackend === 'function' && Array.isArray(agentBackends.ACP_PRESETS) && typeof agentBackends.openAgyAuthentication === 'function',
         'ACP exports from src/agent-backends.ts preserve their runtime types')
 

@@ -1,100 +1,14 @@
-# ACP backend architecture
+# Agent backend architecture and ACP
 
 [Documentation index](README.md) · [中文 ACP 章节](agent-backend-design.md#acp)
 
 This English page covers ACP, headless session inventory, and host permission options. The shared architecture and the DSH,
-Claude, and Codex implementation notes remain in [the Chinese design document](agent-backend-design.md).
-
-## Headless session inventory
-
-The narrow `src/agent-backends.ts` entry exports `inventory(session)`,
-`instructionFile(session, path)` and `instructionFileSave(session, path, text)`.
-Inventory contains `mcpServers`, `skills`, `subagents` and `instructionFiles`;
-a missing capability reports `unsupported`. Every file read or write obtains
-the session's current inventory and accepts only an exactly listed path.
-Saving may create a listed missing file.
-Claude preserves the current query's init skill/subagent roster and order,
-adding descriptions from exactly matching names in that query's `supportedCommands()` /
-`supportedAgents()` catalogs. A name without a match keeps an empty description.
-A replacement query inherits neither old names nor descriptions. Subagent descriptions
-follow the SDK's initialization snapshot; plugin reloads need not update them immediately.
-Skill scopes remain null. MCP status and tool counts are read live; unknown counts are omitted.
-Ordinary slash commands are not classified as skills. Instruction files are
-the project's `CLAUDE.md`, `.claude/CLAUDE.md` when present, and `CLAUDE.md` in
-the current Claude config directory (by default `~/.claude/CLAUDE.md`). Existence
-comes from the filesystem. Saving does not guarantee an already running agent
-reloads the file immediately.
-
-## Offline session preview
-
-`SessionCatalog`, exported through `src/agent-backends.ts`, keeps the optional
-`preview(sessionId, { cwd?, limit? })` method. It returns
-`Promise<SessionPreview | undefined>`, where `SessionPreview` contains
-`events: readonly AgentEvent[]` and `hasEarlier: boolean`. Events use the same
-vocabulary and identities as `session.history()`. Claude reads its native JSONL;
-Codex reads local rollout files. Neither preview loads an SDK or starts a CLI
-or app-server. ACP does not expose preview or manufacture history from titles.
-
-`limit` is a positive integer event budget, defaulting to 200. A window expands
-back to an existing turn start and includes the calls for retained tool results,
-so its length can exceed the budget. Event ids, anchors, callIds and existing
-sequence numbers stay unchanged. `hasEarlier` means earlier mainline content
-was omitted; discarded metadata alone does not count. Readers reconstruct a
-reliable source segment before windowing, so reading is not guaranteed to cost
-`O(limit)`.
-
-An ambiguous or missing source, incomplete chain, or unsupported format returns
-`undefined`. Only confirmed empty history returns `{ events: [], hasEarlier: false }`.
-Claude files larger than 64 MiB also return `undefined`. Codex limits decoded
-JSONL or zstd bodies to 64 MiB and each first metadata record to 1 MiB.
-It inspects candidates' metadata to identify the canonical session id rather
-than trusting filenames, so locating a file also costs work proportional to
-the candidate metadata read. The current channel's explicit `CODEX_HOME`
-selects its store; relative or unresolved roots are unavailable. Other read failures
-after selecting a file reject instead of reporting successful empty history.
-Codex declines an unconfirmed implicit EOF tail. After late results and rollbacks
-are applied, a running turn before the last turn, or a closed turn with unfinished
-tools, also returns `undefined`.
-A running tail stays open; a turn-completion record does not substitute for a tool result.
-The existing TUI text preview projects up to six trailing user/assistant exchanges from this window,
-including an image placeholder. That older text surface still displays an
-unavailable snapshot as empty; it never opens a session as a fallback.
-
-A preview contains the main thread only: sub-agent events are not included;
-only the formally restored history carries them.
-A host may display a preview when it has no local cache, labelled as the last
-recorded conversation. Preview events must not enter billing, live turn state,
-or live deduplication. Once the real resume arrives (after opening the session
-to send a message), the consumer replaces the preview wholesale with the formal
-history, keyed by its ids and anchors. Do not merge them event by event or
-append both snapshots. The file may change or roll back meanwhile; formal restoration
-is authoritative. Codex's cold catalog still uses its native app-server.
-
-## Codex without a system sandbox
-
-Only an explicit `host.sandboxAvailable === false` changes the permission
-presets. Missing preferences and native config fields still default to
-`full-access` (`never` + `danger-full-access`). The permission picker offers
-`auto`, labelled **Approval (no sandbox)**, and `full-access`; Plan remains an
-independent collaboration toggle.
-
-On this host, selecting or remembering `auto` sends `untrusted` +
-`danger-full-access` when opening, switching, reconnecting, clearing context,
-or rewinding. Commands and file edits request approval, while allowed rules,
-session grants and native approval hooks retain their semantics. This does not
-promise a dialog for every step or provide operating-system isolation. Hosts
-with an available or unknown sandbox keep `on-request` + `workspace-write`.
-
-Existing read-only preferences are not silently upgraded. Explicit native
-settings and named `default_permissions` profiles retain precedence; unreadable
-config is not treated as an empty config. A retained read-only session can
-toggle Plan without selecting a new permission preset. Ordinary forks still
-inherit native permissions, and side queries keep their own read-only limits.
+This page covers the ACP backend; shared backend contracts live in the source and the Chinese design document.
 
 ## ACP
 
 `src/backends/acp/` implements an ACP v1 client over stdio JSON-RPC, using a
-handwritten protocol subset without an ACP SDK dependency. Claude and Codex keep
+handwritten protocol subset without an ACP SDK dependency. The ACP backend keeps
 their native adapters. ACP serves Antigravity and other agents with an ACP entry
 point. An error or an uncertain outcome never triggers a protocol switch or an
 automatic prompt retry.

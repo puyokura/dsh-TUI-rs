@@ -429,13 +429,10 @@ allowBuilds:
 manual step needed.
 
 Updates also maintain `ignoredOptionalDependencies` covering foreign-platform
-natives — `@img/sharp-*` and the Claude SDK's
-`@anthropic-ai/claude-agent-sdk-*` bundles:
+native sharp packages (`@img/sharp-*`):
 
-- Both ship as all-platform optional dependencies, and an untouched pnpm update
-  resolves and downloads every platform's binaries (about 200MB measured for
-  sharp; each SDK bundle unpacks to about 230MB, and one 0.15 → 0.16 update
-  pulled seven foreign bundles, roughly 1.6GB).
+- sharp ships as all-platform optional dependencies, and an untouched pnpm update
+  resolves and downloads every platform's binaries (about 200MB measured).
 - The list is recomputed for the running platform on every update. This
   platform's own natives and the platform-agnostic wasm fallbacks stay; foreign
   ones are skipped at resolution, so they no longer appear in the lockfile
