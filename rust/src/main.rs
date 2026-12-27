@@ -1,3 +1,5 @@
+//! WebAssembly entry point for the Rust backend modules.
+
 use std::collections::HashMap;
 use std::io::{Read, Write};
 
