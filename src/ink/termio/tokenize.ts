@@ -8,6 +8,7 @@
 
 import { C0, ESC_TYPE, isC0, isEscFinal } from './ansi.js'
 import { isCSIFinal, isCSIIntermediate, isCSIParam } from './csi.js'
+import { tokenizeInputRust, tokenizeRustAvailable } from '../ansi-rust.js'
 
 /** A chunk of terminal input: plain text or a raw escape sequence. */
 export type Token =
@@ -23,6 +24,28 @@ type State =
   | 'osc'
   | 'dcs'
   | 'apc'
+
+const STATE_TO_CODE: Record<State, number> = {
+  ground: 0,
+  escape: 1,
+  escapeIntermediate: 2,
+  csi: 3,
+  ss3: 4,
+  osc: 5,
+  dcs: 6,
+  apc: 7,
+}
+
+const CODE_TO_STATE: readonly State[] = [
+  'ground',
+  'escape',
+  'escapeIntermediate',
+  'csi',
+  'ss3',
+  'osc',
+  'dcs',
+  'apc',
+]
 
 /** Streaming tokenizer for terminal input, buffering incomplete sequences. */
 export type Tokenizer = {
@@ -69,9 +92,36 @@ export function createTokenizer(options?: TokenizerOptions): Tokenizer {
   let currentBuffer = ''
   const x10Mouse = options?.x10Mouse ?? false
   const splitInputControls = options?.splitInputControls ?? false
+  const useRust = tokenizeRustAvailable()
+  const RUST_TOKENIZE_MIN_UNITS = 1024
+  const hasControl = (value: string): boolean => /[\u0000-\u001f\u007f]/.test(value)
+
+  const feedRust = (input: string, flush: boolean): Token[] | undefined => {
+    if (!useRust) return undefined
+    const data = currentBuffer + input
+    // WASM call/JSON overhead dominates for short or escape-heavy chunks;
+    // keep the Rust state machine for large printable paste chunks.
+    if (data.length < RUST_TOKENIZE_MIN_UNITS || hasControl(data)) return undefined
+    const result = tokenizeInputRust(
+      data,
+      STATE_TO_CODE[currentState],
+      flush,
+      x10Mouse,
+      splitInputControls,
+    )
+    if (result === undefined) return undefined
+    currentState = CODE_TO_STATE[result.state] ?? 'ground'
+    currentBuffer = data.slice(result.bufferStart)
+    return result.tokens.map(token => ({
+      type: token.type,
+      value: data.slice(token.start, token.end),
+    }))
+  }
 
   return {
     feed(input: string): Token[] {
+      const rust = feedRust(input, false)
+      if (rust !== undefined) return rust
       const result = tokenize(
         input,
         currentState,
@@ -86,6 +136,8 @@ export function createTokenizer(options?: TokenizerOptions): Tokenizer {
     },
 
     flush(): Token[] {
+      const rust = feedRust('', true)
+      if (rust !== undefined) return rust
       const result = tokenize(
         '',
         currentState,

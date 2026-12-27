@@ -1,13 +1,13 @@
 # dsh-tui Rustバックエンド
 
-dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU負荷の高いバックエンド処理をRustへ置き換える。現在のRust実装はSixel画像の量子化・透明マスク・Sixelエンコード、LaTeX数式レンダラー、セッション・CodexロールアウトのJSONL解析、Markdown前処理とANSIラン解析、ANSIトークナイズ・グラフェム分割・スタイル差分・ANSI文字列スライス・ANSI付き折返し、表示幅計算と切り詰め、BMP/DIBからPNGへの変換を担当する。最終更新: 2026-12-28。
+dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU負荷の高いバックエンド処理をRustへ置き換える。現在のRust実装はSixel画像の量子化・透明マスク・Sixelエンコード、LaTeX数式レンダラー、セッション・CodexロールアウトのJSONL解析、Markdown前処理とANSIラン解析、ANSIトークナイズ・グラフェム分割・スタイル差分・ANSI文字列スライス・ANSI付き折返し、端末入力トークナイズ、表示幅計算と切り詰め、BMP/DIBからPNGへの変換を担当する。最終更新: 2026-12-28。
 
 ## 現在の状態
 
 | 項目 | 状態 |
 | --- | --- |
 | 描画層 | TypeScript/TSXのReact/Ink実装 |
-| Rust実装 | Sixel画像のパレット量子化・透明マスク・Sixelエンコード（`dsh-tui-image`）、LaTeX数式レンダラー（`dsh-tui-math`）、セッションdigest・Codexロールアウト解析（`dsh-tui-session`）、Markdown前処理・ANSIラン解析（`dsh-tui-markdown`）、ANSIトークナイズ・グラフェム分割・スタイル差分・ANSIスライス・ANSI付き折返し（`dsh-tui-ansi`）、表示幅計算・切り詰め（`dsh-tui-width`、共通処理は`dsh-tui-text`）、BMP/DIB→PNG変換（`dsh-tui-bmp`） |
+| Rust実装 | Sixel画像のパレット量子化・透明マスク・Sixelエンコード（`dsh-tui-image`）、LaTeX数式レンダラー（`dsh-tui-math`）、セッションdigest・Codexロールアウト解析（`dsh-tui-session`）、Markdown前処理・ANSIラン解析（`dsh-tui-markdown`）、ANSIトークナイズ・グラフェム分割・スタイル差分・ANSIスライス・ANSI付き折返し・端末入力トークナイズ（`dsh-tui-ansi`）、表示幅計算・切り詰め（`dsh-tui-width`、共通処理は`dsh-tui-text`）、BMP/DIB→PNG変換（`dsh-tui-bmp`） |
 | 対象バージョン | dsh-tui `0.23.0`、dsh `0.4.0-rc.1` |
 | ビルド | `cargo build --release --manifest-path rust/Cargo.toml` |
 | 配布 | Rustバイナリはまだnpmパッケージへ同梱していない。未ビルド環境では従来のsharp＋`sixel`経路へ自動フォールバックする |
@@ -23,7 +23,7 @@ dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU�
 | `rust/crates/dsh-tui-session/` | セッションログの1フレーム分のJSONL解析、digest用事実抽出、Codexロールアウトのturn/item投影 |
 | `rust/crates/dsh-tui-markdown/` | プロンプトXMLタグ除去、ANSI SGRラン解析、ハイライト結果の行分割 |
 | `rust/crates/dsh-tui-text/` | 文字幅計算・グラフェム分割・切り詰めの共通Rustライブラリ |
-| `rust/crates/dsh-tui-ansi/` | ANSIシーケンスのトークナイズ、スタイル縮約、グラフェム分割、ANSIスタイル差分、ANSIスライス、ANSI付き折返し |
+| `rust/crates/dsh-tui-ansi/` | ANSIシーケンスのトークナイズ、スタイル縮約、グラフェム分割、ANSIスタイル差分、ANSIスライス、ANSI付き折返し、端末入力のストリーミングトークナイズ |
 | `rust/crates/dsh-tui-width/` | UTF-16入力の簡易幅計算、全文字列の幅計算と切り詰めのWebAssemblyエクスポート |
 | `rust/crates/dsh-tui-bmp/` | BMP/DIBの検証、画素のRGB/RGBA変換、PNGエンコード |
 | `src/ink/sixel-codec.ts` | sharpでリサイズ/合成したRGBAをRustへ渡し、量子化結果をキャッシュして、RustでSixel文字列を生成する。バイナリ未検出・失敗時は従来経路 |
@@ -33,6 +33,7 @@ dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU�
 | `src/backends/codex/rollout-rust.ts` | CodexロールアウトWASMの読み込みとturns取得 |
 | `src/terminal-utils/markdown-rust.ts` | MarkdownWASMの読み込みとXMLタグ除去・ANSIラン解析の呼び出し |
 | `src/ink/ansi-rust.ts` | ANSI WASMの読み込みと行クラスタリング・スタイル差分・ANSIスライス・折返しの呼び出し |
+| `src/ink/termio/tokenize.ts` | Rust/WASMが利用可能ならRustの入力トークナイザを呼び、なければTS実装へフォールバック |
 | `src/ink/stringWidth-rust.ts` | 幅計算WASMの読み込みと幅・切り詰め呼び出し |
 | `src/utils/sliceAnsi.ts` | Rust/WASMが利用可能ならRust実装を呼び、なければTS実装へフォールバック |
 | `src/utils/bmp.ts` | WASMが利用可能ならRustでBMP/DIBをPNGへ変換し、なければTS実装へフォールバックする |
@@ -188,7 +189,8 @@ dsh-tui-image encode
 - スタイル差分: `src/ink/screen.ts`の`transitionAnsiCodes`用に、2つのスタイルスタック間の最小ANSIコード列を返す
 - ANSIスライス: `src/utils/sliceAnsi.ts`の表示セル単位の切り出しを、トークン化・幅計算・スタイル復元までRustで行う
 - ANSI付き折返し: `src/ink/wrapAnsi.ts`の`wrapAnsi`を、タブ展開、単語分割、CJK改行、ハード改行、スタイル・ハイパーリンクの行またぎ復元までRustで行う。ストリーミング用の増分スロットはTS側に残す
-- ABI: `alloc`、`dealloc`、`cluster_ansi_line`、`diff_ansi_codes`、`slice_ansi`、`wrap_ansi`、`result_ptr`
+- 端末入力トークナイズ: `src/ink/termio/tokenize.ts`の状態機械（ground/escape/CSI/SS3/OSC/DCS/APC、X10マウス、C0分割）をUTF-16コード単位のままRustで処理し、未完了シーケンスのバッファを呼び出し間で保持する。WASM呼び出しのオーバーヘッドが支配的な短い入力や制御文字を含む入力はTS実装を使い、1024コード単位以上の印字可能テキストだけRust経路を使う
+- ABI: `alloc`、`dealloc`、`cluster_ansi_line`、`diff_ansi_codes`、`slice_ansi`、`wrap_ansi`、`tokenize_input`、`result_ptr`
 - 探索順: 環境変数`DSH_TUI_ANSI_WASM`、カレントディレクトリ配下の`rust/target/wasm32-unknown-unknown/release/dsh_tui_ansi.wasm`、モジュールの親ディレクトリ
 - WASMが見つからない場合や`DSH_TUI_ANSI_RUST=0`の場合はTS実装を使う。`wrapAnsi`は孤立サロゲート、U+094Dを含む文字列、不正な列数でもnpm `wrap-ansi`へフォールバックする
 
@@ -309,6 +311,7 @@ LaTeXレンダラーは110件の入力についてRust/WASMとTS実装の出力�
 | 2 | LaTeX数式レンダラー（`src/terminal-utils/latex.ts`） | Rust/WASMで実装済み |
 | 1 | セッション・CodexロールアウトのJSONL解析（`src/dsh-adapter/sessions/digest.ts`、`src/backends/codex/rollout-preview.ts`） | Rust/WASMで実装済み。Claudeのtranscript読み込みとreplayはTS実装 |
 | 4 | Markdown解析・シンタックスハイライト（`src/terminal-utils/markdown.ts`、`syntaxRuns.ts`、`cliHighlight.ts`） | プロンプトXMLタグ除去とANSIラン解析をRust/WASMで実装済み。markedとhighlight.js本体はTS |
+| 5 | 入力キー解析・端末エスケープ解析（`src/ink/parse-keypress.ts`、`src/ink/termio/*`） | 入力トークナイザをRust/WASMで実装済み。キー意味解析とtermio Parser本体はTS |
 | 6 | テキスト幅計算・折返し（`src/ink/stringWidth.ts`、`wrap-text.ts`） | 全文字列の表示幅計算、`truncateToWidth`、`sliceAnsi`、`wrapAnsi`、`wrapText`のtruncate系モードをRust/WASMで実装済み |
 | 7 | 残りの画像処理（`src/utils/bmp.ts`など） | BMP/DIB→PNG変換をRust/WASMで実装済み |
 

@@ -3,6 +3,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use dsh_tui_text::string_width_plain;
 
 mod wrap;
+mod input;
 
 struct SyncVec(std::cell::UnsafeCell<Vec<u8>>);
 unsafe impl Sync for SyncVec {}
@@ -651,6 +652,38 @@ pub extern "C" fn wrap_ansi(
     };
     let result = wrap::wrap_ansi_inner(text, columns as usize, hard != 0, word_wrap != 0, trim != 0);
     finish_bytes(result.into_bytes())
+}
+
+fn read_utf16(ptr: *const u8, units: usize) -> Vec<u16> {
+    if units == 0 || ptr.is_null() {
+        return Vec::new();
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, units * 2) };
+    let mut result = Vec::with_capacity(units);
+    for index in 0..units {
+        result.push(bytes[index * 2] as u16 | ((bytes[index * 2 + 1] as u16) << 8));
+    }
+    result
+}
+
+#[no_mangle]
+pub extern "C" fn tokenize_input(
+    input_ptr: *const u8,
+    input_units: usize,
+    state: i32,
+    flush: i32,
+    x10_mouse: i32,
+    split_input_controls: i32,
+) -> i32 {
+    let data = read_utf16(input_ptr, input_units);
+    let result = input::tokenize_input_json(
+        &data,
+        state,
+        flush != 0,
+        x10_mouse != 0,
+        split_input_controls != 0,
+    );
+    finish_bytes(result)
 }
 
 #[no_mangle]

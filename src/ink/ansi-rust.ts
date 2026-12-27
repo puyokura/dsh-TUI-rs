@@ -6,6 +6,7 @@
  * malformed, so callers keep the TypeScript implementation.
  */
 import type { AnsiCode } from '@alcalzone/ansi-tokenize'
+import { Buffer } from 'node:buffer'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -33,6 +34,7 @@ interface AnsiWasmExports extends WebAssembly.Exports {
   diff_ansi_codes(ptr: number, len: number): number
   slice_ansi(ptr: number, len: number, start: number, end: number, hasEnd: number): number
   wrap_ansi(ptr: number, len: number, columns: number, hard: number, wordWrap: number, trim: number): number
+  tokenize_input(ptr: number, units: number, state: number, flush: number, x10Mouse: number, splitInputControls: number): number
   result_ptr(): number
 }
 
@@ -103,6 +105,7 @@ function load(): AnsiWasmExports | undefined {
       typeof exports.diff_ansi_codes !== 'function' ||
       typeof exports.slice_ansi !== 'function' ||
       typeof exports.wrap_ansi !== 'function' ||
+      typeof exports.tokenize_input !== 'function' ||
       typeof exports.result_ptr !== 'function' ||
       exports.memory === undefined
     ) {
@@ -262,4 +265,78 @@ export function wrapAnsiRust(
   )
   if (bytes === undefined) return undefined
   return decoder.decode(bytes)
+}
+
+export interface InputToken {
+  readonly type: 'text' | 'sequence'
+  readonly value: string
+}
+
+export interface TokenizeInputResult {
+  readonly tokens: readonly (InputToken & { readonly start: number; readonly end: number })[]
+  readonly state: number
+  readonly bufferStart: number
+}
+
+export function tokenizeRustAvailable(): boolean {
+  return load() !== undefined
+}
+
+export function tokenizeInputRust(
+  data: string,
+  state: number,
+  flush: boolean,
+  x10Mouse: boolean,
+  splitInputControls: boolean,
+): TokenizeInputResult | undefined {
+  const exports = load()
+  if (exports === undefined) return undefined
+  const dataBytes = Buffer.from(data, 'utf16le')
+  const dataPtr = exports.alloc(dataBytes.byteLength)
+  try {
+    if (dataBytes.byteLength > 0) {
+      new Uint8Array(exports.memory.buffer, dataPtr, dataBytes.byteLength).set(dataBytes)
+    }
+    const length = exports.tokenize_input(
+      dataPtr,
+      data.length,
+      state,
+      flush ? 1 : 0,
+      x10Mouse ? 1 : 0,
+      splitInputControls ? 1 : 0,
+    )
+    if (length < 0) return undefined
+    const pointer = exports.result_ptr()
+    const raw = decoder.decode(new Uint8Array(exports.memory.buffer, pointer, length))
+    const parsed: unknown = JSON.parse(raw)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    const record = parsed as Record<string, unknown>
+    const rawTokens = record['tokens']
+    const nextState = record['state']
+    const bufferStart = record['bufferStart']
+    if (!Array.isArray(rawTokens) || typeof nextState !== 'number' || typeof bufferStart !== 'number') {
+      return undefined
+    }
+    const tokens: (InputToken & { readonly start: number; readonly end: number })[] = []
+    for (const item of rawTokens) {
+      if (!Array.isArray(item) || item.length !== 3) return undefined
+      const type = item[0]
+      const start = item[1]
+      const end = item[2]
+      if ((type !== 0 && type !== 1) || typeof start !== 'number' || typeof end !== 'number') {
+        return undefined
+      }
+      tokens.push({
+        type: type === 1 ? 'sequence' : 'text',
+        value: '',
+        start,
+        end,
+      })
+    }
+    return { tokens, state: nextState, bufferStart }
+  } catch {
+    return undefined
+  } finally {
+    exports.dealloc(dataPtr, dataBytes.byteLength)
+  }
 }
