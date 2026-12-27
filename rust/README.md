@@ -143,13 +143,14 @@ dsh-tui-image encode
 
 ## セッション・Codexロールアウト解析
 
-`rust/crates/dsh-tui-session`はWebAssemblyとしてビルドし、Node側のZstandard展開とファイルI/Oはそのままに、JSONLの解析と必要な事実の抽出を担当する。
+`rust/crates/dsh-tui-session`はWebAssemblyとしてビルドし、Node側のZstandard展開とファイルI/Oはそのままに、zstdフレーム境界の構造走査、JSONLの解析、必要な事実の抽出を担当する。
 
+- フレーム走査: 圧縮データを展開せずにRFC 8878のフレームヘッダーとブロック列をたどり、`walkFrames`と`resyncFrames`の結果を返す
 - セッションdigest: 1フレーム分のJSONLから、人間のプロンプト、タイトルと出所、モデル、サブエージェントラベル、末尾タイトル・モデル、プレビュー項目を抽出する
 - セッション復旧: 逆順スキャンのフレームから最新タイトル・モデル・先頭行種別を返し、先頭プロンプト復旧では人間プロンプトの有無と本文を返す
 - 追加差分: 追記されたフレーム群から最新タイトル・モデル・ラベルと人間プロンプトの有無を集約する
 - Codexロールアウト: 全JSONLを解析し、セッションメタデータと非対応履歴を検証した上で、legacy/paginatedのturnとitemを投影する。Node側は結果のturnを既存の`replayTurns`へ渡す
-- ABI: `alloc`、`dealloc`、`analyze_head`、`analyze_tail`、`analyze_suffix`、`analyze_latest`、`analyze_first_prompt`、`preview_entries`、`codex_preview`、`result_ptr`
+- ABI: `alloc`、`dealloc`、`walk_frames`、`resync_frames`、`analyze_head`、`analyze_tail`、`analyze_suffix`、`analyze_latest`、`analyze_first_prompt`、`preview_entries`、`codex_preview`、`result_ptr`
 - フレームの展開やJSONLの不正行は、従来の`decodeFrame`と同じくフレーム単位で失敗として扱う
 - 探索順: 環境変数`DSH_TUI_SESSION_WASM`、カレントディレクトリ配下の`rust/target/wasm32-unknown-unknown/release/dsh_tui_session.wasm`、モジュールの親ディレクトリ
 - WASMが見つからない場合や`DSH_TUI_SESSION_RUST=0`の場合はTS実装を使う

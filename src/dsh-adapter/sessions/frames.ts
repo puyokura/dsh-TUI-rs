@@ -33,6 +33,7 @@
  */
 import { closeSync, openSync, readSync, statSync } from 'node:fs'
 import { zstdDecompressSync } from 'node:zlib'
+import { resyncFramesRust, walkFramesRust } from './digest-rust.js'
 
 /** Zstandard frame magic, little-endian (RFC 8878 §3.1.1.1). */
 const ZSTD_MAGIC = 0xfd2fb528
@@ -114,6 +115,8 @@ export function walkFrames(
   from = 0,
   maxFrames = Number.POSITIVE_INFINITY,
 ): FrameRange[] {
+  const rustFrames = walkFramesRust(buffer, from, maxFrames)
+  if (rustFrames !== undefined) return rustFrames
   const frames: FrameRange[] = []
   let at = from
   while (at < buffer.length && frames.length < maxFrames) {
@@ -140,6 +143,8 @@ export function walkFrames(
  *   window holds no complete frame.
  */
 export function resyncFrames(buffer: Buffer): FrameRange[] {
+  const rustFrames = resyncFramesRust(buffer)
+  if (rustFrames !== undefined) return rustFrames
   for (let at = 0; at + 4 <= buffer.length; at++) {
     if (buffer.readUInt32LE(at) !== ZSTD_MAGIC) continue
     const frames = walkFrames(buffer, at)

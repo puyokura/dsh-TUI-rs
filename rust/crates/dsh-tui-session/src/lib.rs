@@ -376,6 +376,98 @@ fn preview_entries_inner(text: &str, limit: i32) -> Result<Value, ()> {
     Ok(json!({ "entries": entries }))
 }
 
+const ZSTD_MAGIC: u32 = 0xfd2f_b528;
+
+fn read_u32_le(bytes: &[u8], offset: usize) -> Option<u32> {
+    let slice = bytes.get(offset..offset + 4)?;
+    Some(
+        slice[0] as u32
+            | ((slice[1] as u32) << 8)
+            | ((slice[2] as u32) << 16)
+            | ((slice[3] as u32) << 24),
+    )
+}
+
+fn frame_end_bytes(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut at = start;
+    if at.checked_add(5)? > bytes.len() || read_u32_le(bytes, at)? != ZSTD_MAGIC {
+        return None;
+    }
+    at += 4;
+    let descriptor = bytes[at];
+    at += 1;
+    let content_size_flag = descriptor >> 6;
+    let single_segment = (descriptor >> 5) & 1;
+    let has_checksum = (descriptor >> 2) & 1;
+    let dictionary_id_flag = descriptor & 3;
+    if single_segment == 0 {
+        at += 1;
+    }
+    at += [0usize, 1, 2, 4][dictionary_id_flag as usize];
+    at += if content_size_flag == 0 {
+        single_segment as usize
+    } else {
+        [0usize, 2, 4, 8][content_size_flag as usize]
+    };
+    if at > bytes.len() {
+        return None;
+    }
+    loop {
+        if at.checked_add(3)? > bytes.len() {
+            return None;
+        }
+        let header = bytes[at] as u32
+            | ((bytes[at + 1] as u32) << 8)
+            | ((bytes[at + 2] as u32) << 16);
+        at += 3;
+        let is_last = header & 1;
+        let block_type = (header >> 1) & 3;
+        let block_size = (header >> 3) as usize;
+        if block_type == 3 {
+            return None;
+        }
+        at = at.checked_add(if block_type == 1 { 1 } else { block_size })?;
+        if at > bytes.len() {
+            return None;
+        }
+        if is_last == 1 {
+            break;
+        }
+    }
+    if has_checksum == 1 {
+        at = at.checked_add(4)?;
+    }
+    if at <= bytes.len() {
+        Some(at)
+    } else {
+        None
+    }
+}
+
+fn walk_frames_bytes(bytes: &[u8], from: usize, max_frames: i32) -> Vec<(usize, usize)> {
+    let mut frames = Vec::new();
+    let mut at = from;
+    while at < bytes.len() && (max_frames < 0 || frames.len() < max_frames as usize) {
+        match frame_end_bytes(bytes, at) {
+            Some(end) => {
+                frames.push((at, end));
+                at = end;
+            }
+            None => break,
+        }
+    }
+    frames
+}
+
+fn frames_json(frames: &[(usize, usize)]) -> Value {
+    Value::Array(
+        frames
+            .iter()
+            .map(|(start, end)| json!([start, end]))
+            .collect(),
+    )
+}
+
 fn read_input(ptr: *const u8, len: usize) -> Result<String, ()> {
     if len == 0 {
         return Ok(String::new());
@@ -453,6 +545,37 @@ pub extern "C" fn preview_entries(ptr: *const u8, len: usize, limit: i32) -> i32
         Ok(value) => finish(value),
         Err(()) => -1,
     }
+}
+
+#[no_mangle]
+pub extern "C" fn walk_frames(ptr: *const u8, len: usize, from: usize, max_frames: i32) -> i32 {
+    let bytes = if len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr, len) }
+    };
+    let frames = walk_frames_bytes(bytes, from, max_frames);
+    finish(frames_json(&frames))
+}
+
+#[no_mangle]
+pub extern "C" fn resync_frames(ptr: *const u8, len: usize) -> i32 {
+    let bytes = if len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr, len) }
+    };
+    if bytes.len() >= 4 {
+        for at in 0..=bytes.len() - 4 {
+            if read_u32_le(bytes, at) == Some(ZSTD_MAGIC) {
+                let frames = walk_frames_bytes(bytes, at, -1);
+                if frames.last().is_some_and(|(_, end)| *end == bytes.len()) {
+                    return finish(frames_json(&frames));
+                }
+            }
+        }
+    }
+    finish(Value::Array(Vec::new()))
 }
 
 #[no_mangle]

@@ -22,6 +22,8 @@ interface SessionWasmExports extends WebAssembly.Exports {
   analyze_latest(ptr: number, len: number): number
   analyze_first_prompt(ptr: number, len: number): number
   preview_entries(ptr: number, len: number, limit: number): number
+  walk_frames(ptr: number, len: number, from: number, maxFrames: number): number
+  resync_frames(ptr: number, len: number): number
   result_ptr(): number
 }
 
@@ -254,4 +256,61 @@ export function previewFrameEntries(text: string, limit: number): PreviewEntry[]
     entries.push({ role, text, at })
   }
   return entries
+}
+
+interface RustFrameRange {
+  readonly start: number
+  readonly end: number
+}
+
+function parseFrames(raw: unknown): RustFrameRange[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const frames: RustFrameRange[] = []
+  for (const item of raw) {
+    if (!Array.isArray(item) || item.length !== 2) return undefined
+    const start = item[0]
+    const end = item[1]
+    if (typeof start !== 'number' || typeof end !== 'number') return undefined
+    frames.push({ start, end })
+  }
+  return frames
+}
+
+function callFrames(
+  exports: SessionWasmExports,
+  buffer: Buffer,
+  invoke: (exports: SessionWasmExports, ptr: number, len: number) => number,
+): RustFrameRange[] | undefined {
+  const ptr = exports.alloc(buffer.length)
+  try {
+    if (buffer.length > 0) new Uint8Array(exports.memory.buffer, ptr, buffer.length).set(buffer)
+    const length = invoke(exports, ptr, buffer.length)
+    if (length < 0) return undefined
+    const pointer = exports.result_ptr()
+    const result = new Uint8Array(exports.memory.buffer, pointer, length)
+    return parseFrames(JSON.parse(decoder.decode(result)) as unknown)
+  } catch {
+    return undefined
+  } finally {
+    exports.dealloc(ptr, buffer.length)
+  }
+}
+
+export function walkFramesRust(
+  buffer: Buffer,
+  from = 0,
+  maxFrames = Number.POSITIVE_INFINITY,
+): RustFrameRange[] | undefined {
+  if (!Number.isInteger(from) || from < 0) return undefined
+  if (maxFrames !== Number.POSITIVE_INFINITY && (!Number.isInteger(maxFrames) || maxFrames < 0)) return undefined
+  const exports = load()
+  if (exports === undefined || typeof exports.walk_frames !== 'function') return undefined
+  const max = maxFrames === Number.POSITIVE_INFINITY ? -1 : maxFrames
+  return callFrames(exports, buffer, (exp, ptr, len) => exp.walk_frames(ptr, len, from, max))
+}
+
+export function resyncFramesRust(buffer: Buffer): RustFrameRange[] | undefined {
+  const exports = load()
+  if (exports === undefined || typeof exports.resync_frames !== 'function') return undefined
+  return callFrames(exports, buffer, (exp, ptr, len) => exp.resync_frames(ptr, len))
 }
