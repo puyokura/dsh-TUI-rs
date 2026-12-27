@@ -1,3 +1,7 @@
+import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { FINALIZER, fromRGBA8888, introducer, PALETTE_ANSI_256, sixelEncode } from 'sixel'
 import { loadSharp } from '../dsh-adapter/sharp.js'
 import { isTerminalImageSource, TERMINAL_IMAGE_MAX_EDGE, TERMINAL_IMAGE_MAX_BYTES,
@@ -94,8 +98,157 @@ export interface SixelWorkerResponse {
 interface PreparedSixel {
   readonly width: number
   readonly height: number
-  readonly data: Uint8Array
   readonly colors: [number, number, number][]
+  /** RGBA used by the sharp/libvips fallback path. */
+  readonly data?: Uint8Array
+  /** Compact representation returned by the Rust accelerator. */
+  readonly indices?: Uint8Array
+  readonly alphaBits?: Uint8Array
+}
+
+let rustBinaryChecked = false
+let rustBinaryPath: string | undefined
+
+/** Optional Rust accelerator for palette quantization (`dsh-tui-image`). */
+function findRustQuantizer(): string | undefined {
+  if (rustBinaryChecked) return rustBinaryPath
+  rustBinaryChecked = true
+  if (process.env.DSH_TUI_IMAGE_RUST === '0') return undefined
+  const env = process.env.DSH_TUI_IMAGE_BIN
+  if (env !== undefined && env !== '' && existsSync(env)) return (rustBinaryPath = env)
+  const candidates: string[] = []
+  const cwd = process.cwd()
+  candidates.push(join(cwd, 'rust/target/release/dsh-tui-image'))
+  candidates.push(join(cwd, 'rust/target/debug/dsh-tui-image'))
+  try {
+    let dir = dirname(fileURLToPath(import.meta.url))
+    for (let depth = 0; depth < 8; depth += 1) {
+      candidates.push(join(dir, 'rust/target/release/dsh-tui-image'))
+      candidates.push(join(dir, 'rust/target/debug/dsh-tui-image'))
+      const parent = dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+  } catch {
+    // import.meta.url is unavailable in an unusual loader; cwd candidates remain.
+  }
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return (rustBinaryPath = candidate)
+  }
+  return undefined
+}
+
+function quantizeWithRust(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  transparent: boolean,
+  lineArt: boolean,
+): PreparedSixel | undefined {
+  const binary = findRustQuantizer()
+  if (binary === undefined) return undefined
+  const args = ['quantize', '--width', String(width), '--height', String(height)]
+  if (transparent) args.push('--transparent')
+  if (lineArt) args.push('--lineart')
+  const result = spawnSync(binary, args, {
+    input: Buffer.from(rgba.buffer, rgba.byteOffset, rgba.byteLength),
+    maxBuffer: 128 * 1024 * 1024,
+    encoding: 'buffer',
+  })
+  if (result.error !== undefined || result.status !== 0) return undefined
+  const out = result.stdout
+  if (!Buffer.isBuffer(out) || out.length < 14 || out.subarray(0, 4).toString('ascii') !== 'DSQ2') return undefined
+  const outWidth = out.readUInt32LE(4)
+  const outHeight = out.readUInt32LE(8)
+  const paletteCount = out.readUInt16LE(12)
+  if (outWidth !== width || outHeight !== height || paletteCount === 0 || paletteCount > 256) return undefined
+  const paletteBytes = paletteCount * 3
+  const pixelCount = width * height
+  const alphaBytes = Math.ceil(pixelCount / 8)
+  if (out.length !== 14 + paletteBytes + pixelCount + alphaBytes) return undefined
+  const colors: [number, number, number][] = []
+  for (let index = 0; index < paletteCount; index += 1) {
+    const offset = 14 + index * 3
+    colors.push([out[offset]!, out[offset + 1]!, out[offset + 2]!])
+  }
+  const indices = new Uint8Array(out.subarray(14 + paletteBytes, 14 + paletteBytes + pixelCount))
+  const alphaBits = new Uint8Array(out.subarray(14 + paletteBytes + pixelCount))
+  return { width, height, colors, indices, alphaBits }
+}
+
+function encodeWithRust(
+  image: PreparedSixel,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+): SixelRaster | undefined {
+  const binary = findRustQuantizer()
+  if (binary === undefined || image.indices === undefined || image.alphaBits === undefined) return undefined
+  const paletteBytes = image.colors.length * 3
+  const indicesBytes = image.indices.length
+  const alphaBytes = image.alphaBits.length
+  const header = 30
+  const request = Buffer.allocUnsafe(header + paletteBytes + indicesBytes + alphaBytes)
+  request.write('DSQE', 0, 'ascii')
+  request.writeUInt32LE(image.width, 4)
+  request.writeUInt32LE(image.height, 8)
+  request.writeUInt32LE(left, 12)
+  request.writeUInt32LE(top, 16)
+  request.writeUInt32LE(width, 20)
+  request.writeUInt32LE(height, 24)
+  request.writeUInt16LE(image.colors.length, 28)
+  let offset = header
+  for (const [r, g, b] of image.colors) {
+    request[offset] = r
+    request[offset + 1] = g
+    request[offset + 2] = b
+    offset += 3
+  }
+  request.set(image.indices, offset)
+  offset += indicesBytes
+  request.set(image.alphaBits, offset)
+  const result = spawnSync(binary, ['encode'], {
+    input: request,
+    maxBuffer: 64 * 1024 * 1024,
+    encoding: 'buffer',
+  })
+  if (result.error !== undefined || result.status !== 0) return undefined
+  const out = result.stdout
+  if (!Buffer.isBuffer(out) || out.length === 0) return undefined
+  const data = out.toString('utf8')
+  if (data.length > SIXEL_MAX_ENCODED_BYTES) throw new Error('Sixel output budget exceeded')
+  return { width, height, data }
+}
+
+function preparedBytes(image: PreparedSixel): number {
+  if (image.indices !== undefined) return image.indices.length + (image.alphaBits?.length ?? 0)
+  return image.data?.byteLength ?? 0
+}
+
+function preparedRegionRgba(
+  image: PreparedSixel,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+): Uint8Array {
+  if (image.indices === undefined || image.alphaBits === undefined) return new Uint8Array(0)
+  const pixels = new Uint8Array(width * height * 4)
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const source = (top + y) * image.width + (left + x)
+      if ((image.alphaBits[source >> 3]! & (1 << (source & 7))) === 0) continue
+      const color = image.colors[image.indices[source]!]
+      if (color === undefined) continue
+      const target = (y * width + x) * 4
+      pixels[target] = color[0]
+      pixels[target + 1] = color[1]
+      pixels[target + 2] = color[2]
+      pixels[target + 3] = 255
+    }
+  }
+  return pixels
 }
 
 export interface SixelRaster {
@@ -134,6 +287,39 @@ async function prepareSixel(request: SixelEncodeRequest): Promise<PreparedSixel>
   // The manager already fits the source aspect for large previews, so 'fill'
   // avoids a one-pixel letterbox stripe there.
   const highResolution = width > TERMINAL_IMAGE_MAX_EDGE || height > TERMINAL_IMAGE_MAX_EDGE
+  // Optional Rust fast path: sharp only resizes/flattens to raw RGBA and the
+  // Rust helper performs the palette quantisation. Falls back to libvips's
+  // palette PNG when the binary is absent or fails.
+  if (findRustQuantizer() !== undefined) {
+    try {
+      const sized = sharp(source.data, {
+        raw: { width: source.width, height: source.height, channels: 4 },
+      })
+      const raw = await (fill === undefined ? sized : sized.flatten({ background: fill }))
+        .resize({
+          width,
+          height,
+          fit: highResolution ? 'fill' : 'contain',
+          background: fill ?? { r: 0, g: 0, b: 0, alpha: 0 },
+        })
+        .toColourspace('srgb')
+        .ensureAlpha()
+        .raw()
+        .toBuffer()
+      if (raw.byteLength === width * height * 4) {
+        const prepared = quantizeWithRust(
+          new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength),
+          width,
+          height,
+          transparent,
+          request.lineArt === true,
+        )
+        if (prepared !== undefined) return prepared
+      }
+    } catch {
+      // Fall through to the libvips palette path below.
+    }
+  }
   // Native libimagequant for every size. A JS Wu quantizer pays a fixed 33³
   // histogram-moment cost (about 250 ms even for a 384 px thumbnail) and builds
   // millions of point objects for large previews; libvips does the same work
@@ -188,18 +374,26 @@ function encodeRegion(image: PreparedSixel, crop?: SixelCrop): SixelRaster {
       width < 1 || height < 1 || left + width > image.width || top + height > image.height) {
     throw new Error('Invalid Sixel crop')
   }
+  if (image.indices !== undefined && image.alphaBits !== undefined) {
+    const rust = encodeWithRust(image, left, top, width, height)
+    if (rust !== undefined) return rust
+  }
   let pixels: Uint8Array
-  if (left === 0 && width === image.width) {
-    const view = image.data.subarray(top * width * 4, (top + height) * width * 4)
-    // sixel 0.16 reads new Uint32Array(data.buffer), ignoring byteOffset.
-    // A clipped view must start at buffer offset zero or it encodes old rows.
-    pixels = view.byteOffset === 0 ? view : new Uint8Array(view)
-  } else {
-    pixels = new Uint8Array(width * height * 4)
-    for (let y = 0; y < height; y++) {
-      const start = ((top + y) * image.width + left) * 4
-      pixels.set(image.data.subarray(start, start + width * 4), y * width * 4)
+  if (image.data !== undefined) {
+    if (left === 0 && width === image.width) {
+      const view = image.data.subarray(top * width * 4, (top + height) * width * 4)
+      // sixel 0.16 reads new Uint32Array(data.buffer), ignoring byteOffset.
+      // A clipped view must start at buffer offset zero or it encodes old rows.
+      pixels = view.byteOffset === 0 ? view : new Uint8Array(view)
+    } else {
+      pixels = new Uint8Array(width * height * 4)
+      for (let y = 0; y < height; y++) {
+        const start = ((top + y) * image.width + left) * 4
+        pixels.set(image.data.subarray(start, start + width * 4), y * width * 4)
+      }
     }
+  } else {
+    pixels = preparedRegionRgba(image, left, top, width, height)
   }
   // Re-encode the clipped rows using the SAME palette. Cropping must not change
   // quantization or stretch the source, including non-six-pixel-aligned offsets.
@@ -220,14 +414,14 @@ export class SixelEncoderCache {
     if (!image) {
       if (!request.source) return { missing: true }
       image = await prepareSixel({ ...request, source: request.source })
-      this.bytes += image.data.byteLength
+      this.bytes += preparedBytes(image)
     } else {
       this.images.delete(assetKey)
     }
     this.images.set(assetKey, image)
     while (this.bytes > SIXEL_CACHE_BYTES || this.images.size > SIXEL_CACHE_ENTRIES) {
       const oldest = this.images.keys().next().value!
-      this.bytes -= this.images.get(oldest)!.data.byteLength
+      this.bytes -= preparedBytes(this.images.get(oldest)!)
       this.images.delete(oldest)
     }
     if (image.width !== request.width || image.height !== request.height) throw new Error('Sixel cache geometry mismatch')
