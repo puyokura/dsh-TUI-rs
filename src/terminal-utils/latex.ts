@@ -39,6 +39,7 @@
  * SOFTWARE.
  */
 import { stringWidth as visibleWidth } from "../ink/stringWidth.js";
+import { renderLatexWasm } from "./latex-rust.js";
 
 const SYMBOLS: Readonly<Record<string, string>> = {
 	alpha: "α",
@@ -1525,7 +1526,7 @@ export interface RenderLatexOptions {
  * Render a basic LaTeX math expression as terminal-friendly Unicode text.
  * Returns undefined when the expression contains unsupported or malformed syntax.
  */
-export function renderLatex(source: string, options: RenderLatexOptions = {}): string | undefined {
+function renderLatexTypeScript(source: string, options: RenderLatexOptions = {}): string | undefined {
 	const layoutNodes: LayoutNode[] = [];
 	const rendered = new LatexParser(source, layoutNodes, options.display === true).render();
 	if (rendered === undefined) {
@@ -1543,4 +1544,12 @@ export function renderLatex(source: string, options: RenderLatexOptions = {}): s
 		.join("\n")
 		.trimEnd()
 		.replaceAll(PROTECTED_SPACE, " ");
+}
+
+export function renderLatex(source: string, options: RenderLatexOptions = {}): string | undefined {
+	const accelerated = renderLatexWasm(source, options.display === true);
+	if (accelerated !== undefined) {
+		return accelerated === null ? undefined : accelerated;
+	}
+	return renderLatexTypeScript(source, options);
 }
