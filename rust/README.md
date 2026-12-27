@@ -160,7 +160,7 @@ dsh-tui-image encode
 `rust/crates/dsh-tui-markdown`は、Markdownレンダリングの前後で走る文字列処理をWebAssemblyで担当する。
 
 - プロンプトXMLタグ除去: `stripPromptXMLTags`と同じ規則で`<commit_analysis>`、`<context>`、`<function_analysis>`、`<pr_analysis>`ブロックを削除し、JSと同じ空白規則で前後をトリムする
-- ANSI SGRラン解析: ハイライト結果の`[...m`を解析し、テキストと色（`rgb(...)`、`ansi256(...)`、ANSI16）のランへ変換する
+- ANSI SGRラン解析: ハイライト結果の`\x1b[...m`を解析し、テキストと色（`rgb(...)`、`ansi256(...)`、ANSI16）のランへ変換する
 - 行分割: ハイライト結果を色を保持したまま行ごとのランへ分割する
 - ABI: `alloc`、`dealloc`、`strip_prompt_xml_tags`、`parse_ansi_runs`、`parse_ansi_lines`、`result_ptr`
 - 入力に孤立サロゲートが含まれる場合はTS実装へフォールバックする
