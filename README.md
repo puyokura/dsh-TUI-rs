@@ -17,6 +17,15 @@
   <a href="https://www.npmjs.com/package/@deepseek-harness-tui/dsh-tui"><img alt="npm downloads" src="https://img.shields.io/npm/dm/@deepseek-harness-tui/dsh-tui?style=flat-square&color=4b6fff&labelColor=263146"></a>
 </p>
 
+<p align="center"><strong>Rust fork:</strong> a fork of <a href="https://github.com/ccch1mneyyy/dsh-TUI">ccch1mneyyy/dsh-TUI</a> with Rust/WASM backend modules and Japanese UI. Rust builds and limits: <a href="rust/README.md">rust/README.md</a>.</p>
+
+```sh
+git clone --recurse-submodules https://github.com/puyokura/dsh-TUI-rs.git
+cd dsh-TUI-rs
+pnpm install --frozen-lockfile
+pnpm compile && npm pack
+```
+
 ## Quick Start
 
 - **Windows one-click installer (x64)**: download `dsh-tui-setup-win-x64.exe` from [Releases](https://github.com/ccch1mneyyy/dsh-TUI/releases) — per-user, no admin, fully offline, with Node and DSH bundled.

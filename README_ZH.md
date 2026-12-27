@@ -18,6 +18,15 @@
   <img alt="官方收录" src="https://img.shields.io/badge/DeepSeek%20Harness%20官方公众号-收录-4b6fff?style=flat-square&labelColor=263146">
 </p>
 
+<p align="center"><strong>Rust 分支：</strong><a href="https://github.com/ccch1mneyyy/dsh-TUI">ccch1mneyyy/dsh-TUI</a> 的派生版，追加 Rust/WASM 后端模块与日语 UI。Rust 构建方式与限制见 <a href="rust/README.md">rust/README.md</a>。</p>
+
+```sh
+git clone --recurse-submodules https://github.com/puyokura/dsh-TUI-rs.git
+cd dsh-TUI-rs
+pnpm install --frozen-lockfile
+pnpm compile && npm pack
+```
+
 ## 快速开始
 
 - **Windows 一键安装（x64）**：从 [Releases](https://github.com/ccch1mneyyy/dsh-TUI/releases) 下载 `dsh-tui-setup-win-x64.exe` 双击运行——免管理员、全离线，内置 Node 与 DSH。

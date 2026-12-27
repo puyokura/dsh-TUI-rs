@@ -8,7 +8,7 @@ dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU�
 | --- | --- |
 | 描画層 | TypeScript/TSXのReact/Ink実装 |
 | Rust実装 | Sixel画像のパレット量子化・透明マスク・Sixelエンコード（`dsh-tui-image`）、LaTeX数式レンダラー（`dsh-tui-math`）、セッションdigest・Codexロールアウト解析（`dsh-tui-session`）、Markdown前処理・ANSIラン解析（`dsh-tui-markdown`）、表示幅計算（`dsh-tui-width`）、BMP/DIB→PNG変換（`dsh-tui-bmp`） |
-| 対象バージョン | dsh-tui `0.22.0`、dsh `0.4.0-rc.1` |
+| 対象バージョン | dsh-tui `0.23.0`、dsh `0.4.0-rc.1` |
 | ビルド | `cargo build --release --manifest-path rust/Cargo.toml` |
 | 配布 | Rustバイナリはまだnpmパッケージへ同梱していない。未ビルド環境では従来のsharp＋`sixel`経路へ自動フォールバックする |
 | 未配布 | LaTeX・セッション解析のWASMもまだnpmパッケージへ同梱していない。未配置環境ではTS実装へフォールバックする |
@@ -270,7 +270,7 @@ LaTeXレンダラーは110件の入力についてRust/WASMとTS実装の出力�
 | プロファイル | `$DSH_HOME/profiles/dsh-tui-rust` |
 | 設定 | `dsh-tui`の`cordis.patch.yml`、`cordis.yml`、`web-search-duckduckgo.mjs`、`pnpm-workspace.yaml`、`compatibility.json`をコピー |
 | 認証情報 | 同じ`$DSH_HOME/.credentials.yaml`を共有 |
-| パッケージ | リポジトリのローカルビルドを`dsh-tui-0.22.0-local.tgz`としてプロファイル内へ同梱 |
+| パッケージ | リポジトリのローカルビルドを`dsh-tui-0.23.0-local.tgz`としてプロファイル内へ同梱 |
 | 起動 | `dsh --profile dsh-tui-rust` |
 | 確認 | 元のプロバイダー設定（`open-design`など）が読み込まれ、元のランディング画面で起動し、認証拒否なしで操作できた |
 
