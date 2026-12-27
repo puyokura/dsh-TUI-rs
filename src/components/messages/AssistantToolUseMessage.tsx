@@ -572,7 +572,7 @@ function presentSizeText(size: number): string {
 
 /** Locale-aware short timestamp: time today, "yesterday", else month/day. */
 function presentTimeText(mtimeMs: number): string {
-  const locale = getLang() === 'zh' ? 'zh-CN' : 'en-US'
+  const locale = getLang() === 'zh' ? 'zh-CN' : getLang() === 'ja' ? 'ja-JP' : 'en-US'
   const then = new Date(mtimeMs)
   const now = new Date()
   if (then.toDateString() === now.toDateString()) {

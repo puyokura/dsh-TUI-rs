@@ -24,7 +24,7 @@
  * 声明的 bundle patch（cordis.patch.yml）与 package.json（最后落盘），旧全局
  * 安装里不存在新 lib 助手时同样可用。shellQuote 等小工具在此内联。
  *
- * 面向用户的消息走 MSG 双语表：判定顺序与 src/i18n.ts 的
+ * 面向用户的消息走 MSG 三语表（zh/en/ja）：判定顺序与 src/i18n.ts 的
  * resolveStartupLang() 完全一致——`DSH_TUI_LANG` → 已持久化的 `/lang`
  * 选择（~/.dsh-tui/lang.json）→ 系统 locale 猜测 → 中文。此前只认
  * `DSH_TUI_LANG`，于是 `/lang en` 与非中文 locale 用户的 `--help` 仍是
@@ -227,50 +227,58 @@ const nodeSupported = supportsNode(process.versions.node, nodeRange)
 // 语言判定：与 src/i18n.ts resolveStartupLang() 同一套顺序（env → /lang
 // 持久化 → locale 猜测 → zh），两边改动同步。locale 猜测的语义照抄
 // detectLocaleLang()：空值 = 没选 locale（Windows 常态）→ 保持中文缺省；
-// zh* → 中文；其余任何已声明的 locale（en/fr/de/ja/…）→ 英文，德语用户
+// zh* → 中文；ja* → 日文；其余任何已声明的 locale（en/fr/de/…）→ 英文，德语用户
 // 不该拿到中文界面。
 const resolveLauncherLang = () => {
   const envLang = process.env.DSH_TUI_LANG
-  if (envLang === 'en' || envLang === 'zh') return envLang
+  if (envLang === 'en' || envLang === 'zh' || envLang === 'ja') return envLang
   try {
     // 与 src/utils/paths.ts homeDir() 同源：homedir() 为空时用
     // USERPROFILE/HOME 兜底，否则读不到已存的偏好。
     const home = homedir() || process.env.USERPROFILE || process.env.HOME || ''
     const saved = JSON.parse(readFileSync(join(home, '.dsh-tui', 'lang.json'), 'utf8'))?.lang
-    if (saved === 'en' || saved === 'zh') return saved
+    if (saved === 'en' || saved === 'zh' || saved === 'ja') return saved
   } catch {
     // 没有已存选择（文件缺失、非法 JSON、只读 home）：继续往下猜。
   }
   const raw = process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || ''
   const locale = raw.split('.')[0]?.toLowerCase() ?? ''
   if (locale === '') return 'zh'
-  return locale.startsWith('zh') ? 'zh' : 'en'
+  if (locale.startsWith('zh')) return 'zh'
+  if (locale.startsWith('ja')) return 'ja'
+  return 'en'
 }
 const lang = resolveLauncherLang()
 const MSG = {
   nodeUnsupported: {
     en: `[dsh-tui] Node ${process.version} is unsupported (required: ${nodeRange}). Install a supported Node release from https://nodejs.org/en/download and reopen this terminal.`,
     zh: `[dsh-tui] Node ${process.version} 不受支持（要求：${nodeRange}）。请从 https://nodejs.org/en/download 安装受支持的 Node 并重新打开终端。`,
+    ja: `[dsh-tui] Node ${process.version} は非対応です（必要: ${nodeRange}）。https://nodejs.org/en/download から対応する Node をインストールし、このターミナルを開き直してください。`,
   },
   nodeUnknown: {
     en: `[dsh-tui] Cannot determine Node ${process.version} compatibility: package engines.node is missing or unrecognized (${nodeRange ?? 'unknown'}).`,
     zh: `[dsh-tui] 无法判断 Node ${process.version} 兼容性：包 engines.node 缺失或无法识别（${nodeRange ?? 'unknown'}）。`,
+    ja: `[dsh-tui] Node ${process.version} の互換性を判定できません：パッケージの engines.node が欠落しているか、認識できません（${nodeRange ?? 'unknown'}）。`,
   },
   noDsh: {
     en: '[dsh-tui] dsh CLI not found. Install the official client first:\n  npm install -g @deepseek-ai/dsh',
     zh: '[dsh-tui] 未检测到 dsh CLI。请先安装官方客户端：\n  npm install -g @deepseek-ai/dsh',
+    ja: '[dsh-tui] dsh CLI が見つかりません。先に公式クライアントをインストールしてください：\n  npm install -g @deepseek-ai/dsh',
   },
   bootstrapStart: {
     en: `[dsh-tui] First run — initializing the ${PROFILE} profile (${PACKAGE}@${installVersion})…`,
     zh: `[dsh-tui] 首次运行，正在初始化 ${PROFILE} profile（${PACKAGE}@${installVersion}）…`,
+    ja: `[dsh-tui] 初回起動 — ${PROFILE} profile を初期化しています（${PACKAGE}@${installVersion}）…`,
   },
   bootstrapRetryW: {
     en: '[dsh-tui] pnpm refused to add to the workspace root (ERR_PNPM_ADDING_TO_ROOT) — retrying with -w…',
     zh: '[dsh-tui] pnpm 拒绝写入 workspace 根（ERR_PNPM_ADDING_TO_ROOT）——带 -w 重试…',
+    ja: '[dsh-tui] pnpm がワークスペースルートへの追加を拒否しました（ERR_PNPM_ADDING_TO_ROOT）— -w を付けて再試行します…',
   },
   installFailed: {
     en: `[dsh-tui] Plugin install failed. Retry manually later:\n  dsh plugin --profile ${PROFILE} add -w ${PACKAGE}@${installVersion}`,
     zh: `[dsh-tui] 插件安装失败。可稍后手工重试：\n  dsh plugin --profile ${PROFILE} add -w ${PACKAGE}@${installVersion}`,
+    ja: `[dsh-tui] プラグインのインストールに失敗しました。後で手動で再試行できます：\n  dsh plugin --profile ${PROFILE} add -w ${PACKAGE}@${installVersion}`,
   },
   bootstrapUnreadable: {
     en: dir =>
@@ -285,20 +293,30 @@ const MSG = {
       `  pnpm 把半残的 profile 视为已装好，重试永远「成功」而启动照旧崩溃。\n` +
       `  恢复方法：\n` +
       `  rm -rf ${dir} 后重新运行 dsh-tui`,
+    ja: dir =>
+      `[dsh-tui] インストールは成功と報告されましたが、プラグインパッケージはまだ読めません：\n` +
+      `  ${dir}\n` +
+      `  pnpm は中途半端にインストールされた profile を最新とみなすため、再試行するたびに\n` +
+      `  「成功」と報告され、起動は失敗し続けます。復旧手順：\n` +
+      `  rm -rf ${dir} を実行してから dsh-tui を再実行してください`,
   },
   launchFailed: {
     en: err => `[dsh-tui] Failed to launch: ${err.message}`,
     zh: err => `[dsh-tui] 启动失败：${err.message}`,
+    ja: err => `[dsh-tui] 起動に失敗しました：${err.message}`,
   },
   delegateFailed: {
     en: path =>
       `[dsh-tui] cannot launch the profile copy:\n  ${path}\nReinstall the global launcher:\n  npm install -g --legacy-peer-deps ${PACKAGE}@latest\n(--legacy-peer-deps avoids an npm 12 peer-resolution crash; the launcher is a thin shim, so skipping global peer resolution is safe.)`,
     zh: path =>
       `[dsh-tui] 无法启动 profile 内副本：\n  ${path}\n请重装全局启动器：\n  npm install -g --legacy-peer-deps ${PACKAGE}@latest\n（--legacy-peer-deps 可绕过 npm 12 的 peer 解析崩溃；启动器是瘦壳，跳过全局 peer 解析是安全的。）`,
+    ja: path =>
+      `[dsh-tui] profile 内のコピーを起動できません：\n  ${path}\nグローバルランチャーを再インストールしてください：\n  npm install -g --legacy-peer-deps ${PACKAGE}@latest\n（--legacy-peer-deps は npm 12 の peer 解決クラッシュを回避します。ランチャーは薄いシムなので、グローバルの peer 解決をスキップしても安全です）`,
   },
   profileExited: {
     en: code => `[dsh-tui] dsh profile exited with code ${code}. Run it directly for diagnostics:\n  dsh --profile ${PROFILE}`,
     zh: code => `[dsh-tui] dsh profile 已退出（退出码 ${code}）。可直接运行以下命令查看诊断：\n  dsh --profile ${PROFILE}`,
+    ja: code => `[dsh-tui] dsh profile が終了しました（終了コード ${code}）。診断には直接実行してください：\n  dsh --profile ${PROFILE}`,
   },
   // 裸 --resume / -c / --continue 派生不出目标（roadmap §6 第 11 条，B-2a）：以前
   // 这里不设 env，再把 --continue 交给下游＝静默冷启动。恢复语义要求明确报错并非零
@@ -306,46 +324,57 @@ const MSG = {
   resumeNoLastSession: {
     en: backend => `[dsh-tui] No session to resume: the "${backend}" backend has not recorded one yet. Start without --resume for a fresh session, or name one with --resume <session id>.`,
     zh: backend => `[dsh-tui] 没有可恢复的上次会话：后端「${backend}」还没有记录过会话。去掉 --resume 即可冷启动，或用 --resume <会话 id> 指定一个。`,
+    ja: backend => `[dsh-tui] 再開できる前回セッションがありません：バックエンド「${backend}」はまだセッションを記録していません。--resume を外せば新規に起動できます。または --resume <セッション id> で指定してください。`,
   },
   safeAsk: {
     en: code => `dsh-tui exited unexpectedly (code ${code}). Enter safe mode? [Y/n] `,
     zh: code => `dsh-tui 异常退出（码 ${code}）。进入安全模式？[Y/n] `,
+    ja: code => `dsh-tui が予期せず終了しました（コード ${code}）。安全モードに入りますか？[Y/n] `,
   },
   safeHint: {
     en: code => `[dsh-tui] Exited with code ${code}. Run dsh-tui safe for diagnostics and repair guidance.`,
     zh: code => `[dsh-tui] 异常退出（码 ${code}）。可运行 dsh-tui safe 进入安全模式`,
+    ja: code => `[dsh-tui] 予期せず終了しました（コード ${code}）。診断と修復の案内には dsh-tui safe を実行してください。`,
   },
   safeRetrySignaled: {
     en: signal => `[dsh-tui] retry signaled: ${signal}`,
     zh: signal => `[dsh-tui] 重试被信号中断：${signal}`,
+    ja: signal => `[dsh-tui] 再試行がシグナルで中断されました：${signal}`,
   },
   safeTitle: {
     en: role => `dsh-tui safe · safe mode (read-only control plane)  [${role}]`,
     zh: role => `dsh-tui safe · 安全模式（控制面只读）  [${role}]`,
+    ja: role => `dsh-tui safe · 安全モード（読み取り専用のコントロールプレーン）  [${role}]`,
   },
   safeIgnoredArgs: {
     en: n => `[dsh-tui] ignored ${n} extra argument(s) after \`safe\``,
     zh: n => `[dsh-tui] 已忽略附加参数：${n} 个`,
+    ja: n => `[dsh-tui] \`safe\` の後に余分な引数 ${n} 個を無視しました`,
   },
   safeListUnreadable: {
     en: reason => `Profile inventory unreadable (${reason}). See repair guidance below.`,
     zh: reason => `清单不可读：<${reason}>。修复指引见下方。`,
+    ja: reason => `profile の一覧を読み取れません（${reason}）。修復ガイダンスは下記を参照してください。`,
   },
   safeGuideIntro: {
     en: 'Repair commands (run them yourself — safe mode is read-only):',
     zh: '修复命令（需自行执行——安全模式只读）：',
+    ja: '修復コマンド（ご自身で実行してください — 安全モードは読み取り専用）：',
   },
   safeRescueCreating: {
     en: `[dsh-tui] Creating the blank rescue profile (${RESCUE_PROFILE})…`,
     zh: `[dsh-tui] 正在创建空白救援 profile（${RESCUE_PROFILE}）…`,
+    ja: `[dsh-tui] 空白のレスキュープロファイル（${RESCUE_PROFILE}）を作成しています…`,
   },
   safeRescueExists: {
     en: `[dsh-tui] Rescue profile already exists — starting it as-is.`,
     zh: `[dsh-tui] 救援 profile 已存在——按现状直接启动。`,
+    ja: `[dsh-tui] レスキュープロファイルは既に存在します — そのまま起動します。`,
   },
   safeRescueCreated: {
     en: `[dsh-tui] Rescue profile created (base + TUI only, no third-party plugins) — starting it.`,
     zh: `[dsh-tui] 救援 profile 已创建（仅 base + TUI，无第三方插件）——正在启动。`,
+    ja: `[dsh-tui] レスキュープロファイルを作成しました（base + TUI のみ、サードパーティ製プラグインなし）— 起動します。`,
   },
   // 上面两条是**交互**路径的措辞（菜单选项 5 与 TTY 下的 `safe --rescue` 都经
   // runRescue → startDshSession），说「正在启动」属实。非交互 `safe --rescue`
@@ -354,14 +383,17 @@ const MSG = {
   safeRescueExistsNonInteractive: {
     en: `[dsh-tui] Rescue profile already exists and is ready — nothing was started here (no terminal). Start it in a terminal: dsh --profile ${RESCUE_PROFILE}`,
     zh: `[dsh-tui] 救援 profile 已存在且已就绪——此处没有终端，未启动任何会话。请在终端里启动：dsh --profile ${RESCUE_PROFILE}`,
+    ja: `[dsh-tui] レスキュープロファイルは既に存在し、準備ができています — ここでは何も起動していません（ターミナルがないため）。ターミナルで起動してください：dsh --profile ${RESCUE_PROFILE}`,
   },
   safeRescueCreatedNonInteractive: {
     en: `[dsh-tui] Rescue profile created (base + TUI only, no third-party plugins) and ready — nothing was started here (no terminal). Start it in a terminal: dsh --profile ${RESCUE_PROFILE}`,
     zh: `[dsh-tui] 救援 profile 已创建（仅 base + TUI，无第三方插件）且已就绪——此处没有终端，未启动任何会话。请在终端里启动：dsh --profile ${RESCUE_PROFILE}`,
+    ja: `[dsh-tui] レスキュープロファイルを作成しました（base + TUI のみ、サードパーティ製プラグインなし）— 準備完了。ここでは何も起動していません（ターミナルがないため）。ターミナルで起動してください：dsh --profile ${RESCUE_PROFILE}`,
   },
   safeRescueFailed: {
     en: detail => `[dsh-tui] Rescue profile creation failed (${detail}). See the diagnostics above and the guidance (option 4).`,
     zh: detail => `[dsh-tui] 救援 profile 创建失败（${detail}）。请看上方诊断与指引（选项 4）。`,
+    ja: detail => `[dsh-tui] レスキュープロファイルの作成に失敗しました（${detail}）。上記の診断と案内（オプション 4）を参照してください。`,
   },
   // 干净性门禁的三条拒绝文案：救援的前置是「可证明的干净」，证不出就不启动
   // ——把路径与处置办法交给用户（安全模式只读，不代劳改文件）。
@@ -379,6 +411,13 @@ const MSG = {
       `  dsh 把它叠加在每个 profile 之上，home 层坏掉时救援一起坏——「干净」\n` +
       `  无法证明（启动器既不解析 YAML 也拿不到组合结果）。请先自行移走或修好\n` +
       `  该文件（安全模式只读），再重试。`,
+    ja: path =>
+      `[dsh-tui] レスキューを拒否しました：home 層のパッチレイヤーが存在します：\n` +
+      `  ${path}\n` +
+      `  dsh はこのファイルをすべての profile に適用するため、ここが壊れていると\n` +
+      `  レスキューも壊れます — 「クリーン」を証明できず、このランチャーは YAML を\n` +
+      `  解析せず、合成結果も取得できません。ご自身でファイルを移動または修正して\n` +
+      `  （安全モードは読み取り専用）から再試行してください。`,
   },
   safeRescueUnrecognized: {
     en: path =>
@@ -391,6 +430,12 @@ const MSG = {
       `  package.json 缺失或非法），可能是别的用途的目录。拒绝向未知目录安装。\n` +
       `  请自行移走或删除后重试：\n` +
       `  rm -rf ${path}`,
+    ja: path =>
+      `[dsh-tui] レスキューを拒否しました：${path} は存在しますが、認識可能な profile では\n` +
+      `  ありません（有効なルート package.json がないため）。別の用途のディレクトリの\n` +
+      `  可能性があります。未知のディレクトリへのインストールは拒否します。ご自身で\n` +
+      `  移動または削除してから再試行してください：\n` +
+      `  rm -rf ${path}`,
   },
   safeRescueUnclean: {
     en: (path, extras) =>
@@ -402,6 +447,11 @@ const MSG = {
       `[dsh-tui] 救援被拒绝：既有的 ${RESCUE_PROFILE} profile 声明了第三方插件\n` +
       `  （${extras}），启动它就不是干净环境：\n  ${path}\n` +
       `  请自行卸载它们，或删除该 profile 后重试：\n` +
+      `  rm -rf ${path}`,
+    ja: (path, extras) =>
+      `[dsh-tui] レスキューを拒否しました：既存の ${RESCUE_PROFILE} profile がサードパーティ製\n` +
+      `  プラグイン（${extras}）を宣言しているため、起動してもクリーンになりません：\n  ${path}\n` +
+      `  ご自身で削除するか、profile を削除して再試行してください：\n` +
       `  rm -rf ${path}`,
   },
   // profile 层补丁（dsh 给每个新 profile 都写这个文件，默认只有注释 + []）：
@@ -419,6 +469,12 @@ const MSG = {
       `  dsh 会把该文件组合进 profile（排在 bundle 层之后），而启动器既不解析\n` +
       `  YAML 也拿不到组合结果——「干净」无法证明。请自行清空该文件（或移走）\n` +
       `  后重试。`,
+    ja: path =>
+      `[dsh-tui] レスキューを拒否しました：profile 自身のパッチレイヤーにエントリがあります：\n` +
+      `  ${path}\n` +
+      `  dsh はこのファイルを bundle 層の後に profile へ合成しますが、このランチャーは\n` +
+      `  YAML を解析せず、合成結果も取得できないため「クリーン」を証明できません。\n` +
+      `  ご自身でファイルを空にする（または移動する）と再試行してください。`,
   },
   safeRescueStray: {
     en: (path, stray) =>
@@ -431,6 +487,12 @@ const MSG = {
       `  清理半装状态会连你的文件一起删掉，因此不代劳。请先自行移走，再重试\n` +
       `  （或整个删除该目录）：\n` +
       `  rm -rf ${path}`,
+    ja: (path, stray) =>
+      `[dsh-tui] レスキューを拒否しました：${path} にこのランチャーが生成していない\n` +
+      `  エントリ（${stray}）があるため、中途半端な profile を削除するとあなたの\n` +
+      `  ファイルまで消えます。ご自身で移動してから再試行してください（または\n` +
+      `  ディレクトリ全体を削除してください）：\n` +
+      `  rm -rf ${path}`,
   },
   safeRescueCleanup: {
     en: path =>
@@ -439,6 +501,9 @@ const MSG = {
     zh: path =>
       `[dsh-tui] 已清理半装的 profile（删除前已确认目录里只有 dsh/pnpm 生成的文件），\n` +
       `  下次尝试将从零开始：\n  ${path}`,
+    ja: path =>
+      `[dsh-tui] 中途半端にインストールされた profile を削除しました（削除前に dsh/pnpm\n` +
+      `  生成物のみであることを確認済み）。次回の試行はクリーンな状態から始まります：\n  ${path}`,
   },
   safeRescueRemoveFailed: {
     en: (path, reason) =>
@@ -447,6 +512,9 @@ const MSG = {
     zh: (path, reason) =>
       `[dsh-tui] 无法删除半装的 profile：\n  ${path}\n  ${reason}\n` +
       `  请自行删除后重试。`,
+    ja: (path, reason) =>
+      `[dsh-tui] 中途半端にインストールされた profile を削除できません：\n  ${path}\n  ${reason}\n` +
+      `  ご自身で削除してから再試行してください。`,
   },
   safeMenuLabels: {
     en: {
@@ -480,6 +548,22 @@ const MSG = {
       depsHeader: '直接依赖（第三方为可卸载候选）：',
       builtin: '内置',
       third: '第三方',
+    },
+    ja: {
+      retry: '通常起動を再試行',
+      doctor: '環境診断を実行',
+      inventory: 'profile のプラグイン一覧を表示（読み取り専用）',
+      guide: '修復コマンドの案内を表示',
+      rescue: '空白のレスキュープロファイルを作成してクリーン起動（dsh-tui-safe）',
+      exit: code => `終了（終了コード ${code}）`,
+      prompt: 'safe> ',
+      invalid: '無効な選択 — 1〜6 を入力してください：',
+      replaySource: '（リプレイ）',
+      coldStartSource: '（コールドスタート）',
+      bundlesHeader: '合成レイヤー（dsh.profile.bundles、順序付き）：',
+      depsHeader: '直接依存（サードパーティはアンインストール候補）：',
+      builtin: '組み込み',
+      third: 'サードパーティ',
     },
   },
   // safe 指引与清单降级原因的文案（renderGuide / renderInventory 取用）：
@@ -515,10 +599,26 @@ const MSG = {
         `  # 注意：home 层补丁 ${path}\n` +
         `  #   会叠加到每个 profile（含救援）之上；救援起不来时先查它`,
     },
+    ja: {
+      missingReason: 'package.json の欠落または破損',
+      fieldsReason: '必須フィールドの欠落または型の不一致',
+      notReadyReason: 'profile が未準備（未インストールまたは不完全）',
+      uninstallThird: '  # サードパーティ製プラグインを削除（1 つずつ）：',
+      nothingThird: '  # 削除できるサードパーティの直接依存はありません',
+      reinstallTui: '  # TUI を再インストール/整合（バージョンは dsh-tui doctor で確認）：',
+      versionPlaceholder: '<バージョン>',
+      diagnostics: '  # 環境診断：',
+      globalUpgrade: '  # ランチャーが古い場合のグローバルアップグレード：',
+      rescueProfile: '  # レスキュープロファイル（空白、サードパーティ製プラグインなし。メニュー項目 5 でも作成可能）：',
+      homePatch: path =>
+        `  # 注意：home 層のパッチ ${path}\n` +
+        `  #   はすべての profile（レスキューを含む）に適用されるため、まずこれを確認してください`,
+    },
   },
   notInstalled: {
     en: '(not installed)',
     zh: '（未安装）',
+    ja: '（未インストール）',
   },
   doctorLabels: {
     en: {
@@ -567,6 +667,29 @@ const MSG = {
       keyMissing: '未设置——环境变量与 DSH 凭据库中都没有 DEEPSEEK_API_KEY',
       missing: '缺失',
     },
+    ja: {
+      dshMissing: '見つかりません — 先にインストールしてください：  npm install -g @deepseek-ai/dsh',
+      pnpmMissing: '見つかりません — インストール/更新に必要です：  npm install -g pnpm',
+      pnpmUnsupported: v => `${v} はインストールに非対応です。pnpm ${MIN_INSTALL_PNPM_MAJOR}+ が必要です：  npm install -g pnpm`,
+      pnpmUnknown: `pnpm のバージョンを判定できません — インストールには pnpm ${MIN_INSTALL_PNPM_MAJOR}+ が必要です：  npm install -g pnpm`,
+      profileMissing: '未インストール — `dsh-tui` を一度実行すると自動作成されます',
+      aligned: '整合済み',
+      profileNewer: v => `profile が新しい — ランチャーを整合してください：  npm install -g ${PACKAGE}@${v}`,
+      profileOlder: v => `profile が古い — 整合してください：  dsh plugin --profile ${PROFILE} add ${PACKAGE}@${v}`,
+      launcherFilesOutOfSync: (file, v, pm) =>
+        `ランチャーのファイル ${file} が同期されていません — \`dsh-tui update\`（または \`${launchInstallCommand(pm, v)}\`）を実行してください`,
+      profileFileMissing: (file, v) =>
+        `profile のファイル ${file} がありません — 整合してください：  dsh plugin --profile ${PROFILE} add ${PACKAGE}@${v}`,
+      profileFileStale: (file, v) =>
+        `profile のファイル ${file} がランチャーのコピーより古い — profile を再インストールしてください：  dsh plugin --profile ${PROFILE} add ${PACKAGE}@${v}`,
+      filesDifferUnknown: (file, v) =>
+        `ランチャーと profile のファイル ${file} が一致しません。どちらが新しいか特定できないため、profile を再インストールしてください：  dsh plugin --profile ${PROFILE} add ${PACKAGE}@${v}（または \`dsh-tui update\`）`,
+      keySet: '設定済み',
+      keySetEnv: '設定済み（環境変数）',
+      keySetStore: '設定済み（DSH 認証情報ストア）',
+      keyMissing: '未設定 — DEEPSEEK_API_KEY も DSH 認証情報ストアの参照もありません',
+      missing: '欠落',
+    },
   },
   updateUnavailable: {
     en:
@@ -575,6 +698,9 @@ const MSG = {
     zh:
       `[dsh-tui] \`update\` 需要 profile 的编译产物，但它缺失或版本过旧、不含 CLI 入口。\n` +
       `请改用手工升级：\n  dsh plugin --profile ${PROFILE} add ${PACKAGE}@latest`,
+    ja:
+      `[dsh-tui] \`update\` には profile のビルド済みコピーが必要ですが、存在しないか古すぎて CLI エントリを含んでいません。\n` +
+      `代わりに手動で更新してください：\n  dsh plugin --profile ${PROFILE} add ${PACKAGE}@latest`,
   },
   migrateUnavailable: {
     en:
@@ -583,10 +709,14 @@ const MSG = {
     zh:
       `[dsh-tui] \`migrate\` 需要 profile 的编译产物，但它缺失或版本过旧、不含 CLI 入口。\n` +
       `请先升级：\n  dsh-tui update`,
+    ja:
+      `[dsh-tui] \`migrate\` には profile のビルド済みコピーが必要ですが、存在しないか古すぎて CLI エントリを含んでいません。\n` +
+      `先に更新してください：\n  dsh-tui update`,
   },
   migrateFailed: {
     en: reason => `[dsh-tui] \`migrate\` could not run: ${reason}`,
     zh: reason => `[dsh-tui] \`migrate\` 无法运行：${reason}`,
+    ja: reason => `[dsh-tui] \`migrate\` を実行できません：${reason}`,
   },
   updateHelpText: {
     en:
@@ -609,10 +739,21 @@ const MSG = {
       `选项：
 ` +
       `  -h, --help             显示本帮助（不修改当前安装）`,
+    ja:
+      `使い方：dsh-tui|dst update [help|--help|-h]
+
+` +
+      `TUI profile、dsh エンジン、グローバルランチャーを 1 つのセットとして整合します。
+
+` +
+      `オプション：
+` +
+      `  -h, --help             このヘルプを表示（インストールは変更しません）`,
   },
   updateUnknownArg: {
     en: arg => `[dsh-tui] \`update\` does not accept \`${arg}\`. Run \`dsh-tui update --help\` for usage.`,
     zh: arg => `[dsh-tui] \`update\` 不接受参数 \`${arg}\`。运行 \`dsh-tui update --help\` 查看用法。`,
+    ja: arg => `[dsh-tui] \`update\` は \`${arg}\` を受け付けません。使い方は \`dsh-tui update --help\` を参照してください。`,
   },
   helpText: {
     en:
@@ -663,6 +804,30 @@ const MSG = {
       `  <路径|URL>             以指定工作区目标启动\n\n` +
       `前置 DSH 选项（如 --dump-config、--patch <路径>）原样转发。\n` +
       `其余参数交给 \`dsh --profile ${PROFILE}\` 中的应用。`,
+    ja:
+      `使い方：dsh-tui|dst [コマンド] [オプション] [パス|URL]\n\n` +
+      `コマンド：\n` +
+      `  run / -p              非対話で単一の DSH タスクを実行（dst cli --help）\n` +
+      `  cli <コマンド>         独立した自動化 CLI と管理コマンド\n` +
+      `  dsh <引数...>          公式 DSH CLI の引数をそのまま転送\n` +
+      `  update                 TUI、dsh エンジン、グローバルランチャーを一括で整合\n` +
+      `  migrate [agent]        claude-code/codex/omp/zcode/grok-build の会話を移行（--dry-run でプレビュー）\n` +
+      `  doctor                 起動前の環境チェック（dsh/pnpm/profile/キー）\n` +
+      `  safe                   安全モード：読み取り専用の診断、一覧、修復ガイダンス\n` +
+      `  safe --rescue          クリーンなレスキュープロファイルを作成/検証（ターミナルでは起動します）\n` +
+      `  version                ランチャーと profile のバージョンを表示\n` +
+      `  help                   このヘルプを表示\n\n` +
+      `オプション：\n` +
+      `  --resume [id]          前回（または指定 id）のセッションを再開\n` +
+      `  -c, --continue         --resume と同じ\n` +
+      `  --backend <id>         エージェントバックエンド：dsh | claude | codex、組み込み ACP プリセット\n` +
+      `                         （acp-agy, acp-opencode, acp-gemini, acp-qwen, acp-pi）、\n` +
+      `                         カスタム ACP（~/.dsh-tui/acp-backends.json）、またはインストール済みのプラグインバックエンド\n` +
+      `                         （dsh 以外のバックエンドは実験的）\n` +
+      `  -- <プロンプト...>   残りの引数をリテラルのプロンプトとして扱う\n` +
+      `  <パス|URL>             指定したワークスペースターゲットで起動\n\n` +
+      `先頭の DSH オプション（例：--dump-config、--patch <パス>）はそのまま転送されます。\n` +
+      `その他の引数は \`dsh --profile ${PROFILE}\` のアプリに渡されます。`,
   },
 }
 const msg = key => MSG[key][lang]
@@ -1968,9 +2133,11 @@ if (subcommand === 'update') {
       // 告警并回落 dsh——启动器拿不到 profile 里装了什么（P0 D1 的已知代价，
       // Stage C 的 /plugin 会让启动器读已装清单后恢复"装前即报错"）。
       if (!isBackendIdSyntax(backend)) {
-        console.error(lang === 'zh'
-          ? `非法的 --backend：${backend}（后端 id 只能是小写字母、数字与连字符，最长 32 字符；内置 ${BUILTIN_BACKEND_IDS.join(' / ')}，插件后端需已安装）`
-          : `Invalid --backend: ${backend} (a backend id is lowercase letters, digits and dashes, at most 32 characters; built-in: ${BUILTIN_BACKEND_IDS.join(' or ')} — a plugin backend must be installed)`)
+        console.error(lang === 'ja'
+          ? `無効な --backend：${backend}（バックエンド id は小文字・数字・ハイフンのみ、最大 32 文字。組み込み：${BUILTIN_BACKEND_IDS.join(' / ')}。プラグインのバックエンドはインストール済みである必要があります）`
+          : lang === 'zh'
+            ? `非法的 --backend：${backend}（后端 id 只能是小写字母、数字与连字符，最长 32 字符；内置 ${BUILTIN_BACKEND_IDS.join(' / ')}，插件后端需已安装）`
+            : `Invalid --backend: ${backend} (a backend id is lowercase letters, digits and dashes, at most 32 characters; built-in: ${BUILTIN_BACKEND_IDS.join(' or ')} — a plugin backend must be installed)`)
         process.exit(2)
       }
       process.env.DSH_TUI_BACKEND = backend

@@ -127,8 +127,9 @@ export interface Config {
    *  straight into the chat page. Saved /settings choices override this
    *  value after restart; DSH_TUI_NO_LAUNCHPAD=1 skips it regardless. */
   launchpad?: boolean
-  /** UI language: `en` / `zh`. When absent, the `DSH_TUI_LANG` env var wins,
-   *  then the `/lang` choice persisted in `~/.dsh-tui/lang.json`, then `zh`. */
+  /** UI language: `en` / `zh` / `ja`. When absent, the `DSH_TUI_LANG` env var
+   *  wins, then the `/lang` choice persisted in `~/.dsh-tui/lang.json`, then
+   *  the OS locale, then `zh`. */
   lang?: string
   /** Agent preset id new sessions compose from (standard/ptc/minimal/
    *  cordis/… when the roster is mounted). A `DSH_TUI_PRESET` launch

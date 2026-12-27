@@ -596,19 +596,39 @@ try {
   assert.deepEqual(presets.map(entry => entry.manifest.id), ACP_PRESETS.map(spec => `acp-${spec.key}`))
   ok(presets.length === acpManifests.length, 'the generated index carries every ACP preset exactly once')
   const statuses: Record<string, BackendDetection> = {}
-  const savedPath = process.env.PATH
+  const isolatedKeys = [
+    'PATH', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
+    'BUN_INSTALL', 'PNPM_HOME', 'VOLTA_HOME', 'NPM_CONFIG_PREFIX', 'MISE_DATA_DIR',
+    'ASDF_DATA_DIR', 'NVM_HOME', 'NVM_SYMLINK', 'SCOOP', 'SCOOP_GLOBAL',
+    'FNM_MULTISHELL_PATH', 'FNM_DIR', 'FNM_NODE_DIST_MIRROR', 'XDG_DATA_HOME', 'XDG_BIN_HOME',
+  ]
+  const savedEnv = Object.fromEntries(isolatedKeys.map(name => [name, process.env[name]]))
   try {
-    process.env.PATH = dir
+    for (const name of isolatedKeys) process.env[name] = dir
+    process.env.APPDATA = join(dir, 'AppData', 'Roaming')
+    process.env.LOCALAPPDATA = join(dir, 'AppData', 'Local')
+    const detectHost = {
+      ...host,
+      env: {
+        HOME: dir, USERPROFILE: dir, APPDATA: join(dir, 'AppData', 'Roaming'), LOCALAPPDATA: join(dir, 'AppData', 'Local'),
+        PATH: dir, BUN_INSTALL: dir, PNPM_HOME: dir, VOLTA_HOME: dir, NPM_CONFIG_PREFIX: dir, MISE_DATA_DIR: dir,
+        ASDF_DATA_DIR: dir, NVM_HOME: dir, NVM_SYMLINK: dir, SCOOP: dir, SCOOP_GLOBAL: dir,
+        FNM_MULTISHELL_PATH: dir, FNM_DIR: dir, XDG_DATA_HOME: dir, XDG_BIN_HOME: dir,
+      },
+    }
     for (const entry of presets) {
       const module = await entry.load!()
       const preset = module[entry.manifest.backendExport!] as AgentBackend
       ok(preset.id === entry.manifest.id && preset.launch !== undefined, 'the lazy handler matches its registered id and supports startup')
-      statuses[preset.id] = await preset.detect(host)
+      statuses[preset.id] = await preset.detect(detectHost)
       ok(!statuses[preset.id]!.installed && Boolean(statuses[preset.id]!.hint), 'a missing preset reports its installation hint')
     }
   } finally {
-    if (savedPath === undefined) delete process.env.PATH
-    else process.env.PATH = savedPath
+    for (const name of isolatedKeys) {
+      const value = savedEnv[name]
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
   }
   const entries = kernelEntriesOf(presets.map(entry => ({
     id: entry.manifest.id as KernelBackendId,

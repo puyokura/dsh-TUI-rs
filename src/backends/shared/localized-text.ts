@@ -31,6 +31,7 @@ export function fillTemplate(template: string, params: TextParams): string {
 const pluralRules: Record<BackendLocale, Intl.PluralRules> = {
   zh: new Intl.PluralRules('zh'),
   en: new Intl.PluralRules('en'),
+  ja: new Intl.PluralRules('ja'),
 }
 
 /**

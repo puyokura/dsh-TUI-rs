@@ -283,8 +283,8 @@ preset registry: `@deepseek-ai/dsh-agent-preset-registry` on 0.1.7, or
 - `/preset <id>` selects directly; `/preset status` reports the current state.
 - Picker names and descriptions come from registry declarations (from
   `preset.yml` on older hosts).
-- Under the `en` UI language (`/lang en`), the built-in presets show localized
-  English names and descriptions.
+- Under the `en` or `ja` UI language, the built-in presets show localized
+  names and descriptions in that language.
 - Built-in presets: `standard` / `chat` (DSH 0.4) / `minimal` / `ptc` (legacy `code`) / `cordis`;
   custom presets are shown as-is.
 - Built-in presets removed in 0.22.0 no longer ship with the package: their

@@ -375,7 +375,7 @@ function LegacyWhaleCouponPrompt({
   const left = Math.max(0, Math.floor((columns - cardColumns) / 2))
   const bottom = Math.max(0, Math.min(Math.floor((rows - cardRows) / 2), rows - cardRows))
   const amount = notice.amount.replace(/(\.\d*?)0+$/u, '$1').replace(/\.$/u, '')
-  const unit = lang === 'zh' ? notice.currency === 'CNY' ? '元' : '美元' : notice.currency
+  const unit = lang === 'zh' ? notice.currency === 'CNY' ? '元' : '美元' : lang === 'ja' ? notice.currency === 'CNY' ? '元' : '米ドル' : notice.currency
   const expiry = couponExpiry(notice.expiresAt)
 
   const { stdout } = useApp()

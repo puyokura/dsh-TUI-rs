@@ -2919,11 +2919,12 @@ await checkPaletteCardGeometry(60, '窄终端（cardWidth = columns - 4）')
       && Math.abs(rightGap(lines[dshRow]!, COLS) - rightGap(lines[claudeRow]!, COLS)) <= 1,
     `dsh=${dshFg} claude=${claudeFg} tui=${fgKeyOf(tuiCell)} claude=${JSON.stringify(lines[claudeRow]?.trimEnd())}`)
   check('S2b 底栏画短品牌名（DSH / Claude），全名一个都不画（全名只进选择器）',
-    lines[dshRow]!.includes(MARK + DSH_LABEL + ' \u00b7 ') && lines[claudeRow]!.trim().startsWith(CLAUDE_LABEL + ' \u00b7 ')
+    lines[dshRow]!.includes(MARK + DSH_LABEL + ' \u00b7 ') && lines[claudeRow]!.trim() === CLAUDE_LABEL
       && !lines.some(l => l.includes('DeepSeek Harness') || l.includes('Claude Agent')),
     `dsh=${JSON.stringify(lines[dshRow]?.trimEnd())} claude=${JSON.stringify(lines[claudeRow]?.trimEnd())}`)
-  check('S3 探测未回来：claude 行显示「检测中…」——置灰但**不是**「未安装」',
-    claudeRow >= 0 && lines[claudeRow]!.includes('检测中…') && !lines[claudeRow]!.includes('未安装'),
+  check('S3 探测未回来：welcome 不显示检测中占位——claude 行只有短品牌名，不写「未安装」',
+    claudeRow >= 0 && lines[claudeRow]!.trim() === CLAUDE_LABEL
+      && !lines[claudeRow]!.includes('检测中…') && !lines[claudeRow]!.includes('未安装'),
     JSON.stringify(lines[claudeRow]?.trimEnd()))
   // 未登录行的铭牌形态：**登录状态不进铭牌**（要切内核时在选择器里看），铭牌只有
   // 名字与版号；各行右端都贴 TUI 版本行那条右边界——参差全留在左边。

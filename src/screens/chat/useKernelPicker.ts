@@ -7,7 +7,7 @@ import { t } from '../../i18n.js'
 import type { KernelBackendId } from '../../kernelPrefs.js'
 import type { ChatOverlayAction } from '../chatOverlay.js'
 
-export function useKernelPicker({ channel, kernelVersion, kernelEntries, customAcp, launchpadShown, onProbeKernels, onSwitchBackend, canInstallSdk, dispatchOverlay }: {
+export function useKernelPicker({ channel, kernelVersion, kernelEntries, customAcp, onProbeKernels, onSwitchBackend, canInstallSdk, dispatchOverlay }: {
   channel: ChannelUi
   kernelVersion: string | undefined
   /** The host's registry projection, in picker order (P0: the UI renders the
@@ -15,7 +15,6 @@ export function useKernelPicker({ channel, kernelVersion, kernelEntries, customA
   kernelEntries: readonly KernelEntry[]
   /** Optional custom ACP backend manager seam (`~/.dsh-tui/acp-backends.json`). */
   customAcp?: CustomAcpManagerHost<KernelEntry>
-  launchpadShown: boolean
   onProbeKernels: (() => Promise<Record<string, KernelStatus>>) | undefined
   onSwitchBackend: ((id: KernelBackendId) => void) | undefined
   /** The host wires the SDK install wizard (resolve target / start pnpm).
@@ -67,9 +66,6 @@ export function useKernelPicker({ channel, kernelVersion, kernelEntries, customA
     ...(probe === undefined ? {} : { statuses: probe }),
     canInstallSdk,
   }), [currentId, entries, kernelVersion, probe, canInstallSdk])
-  React.useEffect(() => {
-    if (launchpadShown) void requestProbe()
-  }, [launchpadShown, requestProbe])
   const currentIndex = Math.max(0, options.findIndex(option => option.current))
   const open = React.useCallback((index?: number): void => {
     pendingPick.current += 1

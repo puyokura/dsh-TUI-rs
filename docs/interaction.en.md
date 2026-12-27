@@ -306,11 +306,11 @@ Click a staged `[Image #N]` token or a transcript thumbnail to open one shared, 
 
 ## Interface language
 
-`/lang` toggles the UI between Simplified Chinese and English (affects all UI strings); the choice persists across restarts (0.3.7+).
+`/lang` switches the UI between Simplified Chinese, English and Japanese (affects all UI strings); the choice persists across restarts (0.3.7+).
 
 - The **dsh-tui → Language** select in `/settings` switches it too: applies immediately and saves `dsh-tui.lang` in the active profile config (`~/.dsh/settings.yaml` on older hosts).
 - The `DSH_TUI_LANG` env var always wins.
-- Before a profile is loaded, the launcher resolves `DSH_TUI_LANG` → the saved `/lang` choice (`~/.dsh-tui/lang.json`) → OS locale → Chinese. It cannot read profile configuration at that stage. Any stated non-Chinese locale uses English; invalid saved choices fall through to the locale.
+- Before a profile is loaded, the launcher resolves `DSH_TUI_LANG` → the saved `/lang` choice (`~/.dsh-tui/lang.json`) → OS locale → Chinese. It cannot read profile configuration at that stage. Stated Chinese locales use Chinese, Japanese locales use Japanese, and other locales use English; invalid saved choices fall through to the locale.
 - Built-in companion skin and animation names, including the labels sent to chat with `s`, follow the UI language. Unknown custom animation titles retain their supplied text.
 
 ## Message delivery semantics
@@ -824,7 +824,7 @@ reason; see [Claude backend](claude-backend.en.md#approvals-and-questions).
 The command menu merges local commands with the DSH command registry. Type `/` to inspect the complete surface available in the current composition.
 
 - **While a turn is running**, the overlay groups commands by their impact on the current conversation: the harmless ones stay on top in their normal style, while gated, interrupting, replacing or steering commands sink to the bottom in the theme's grey (`subtle`, no header row) — and stay selectable there.
-- Command descriptions follow the UI language (`/lang`).
+- Command descriptions follow the UI language (`/lang`: Chinese, English or Japanese).
 - Built-in commands and mapped registry commands (`/plan`, `/goal`, `/feedback`) show Chinese translations in zh.
 - Unmapped registry commands fall back to the registry's own text.
 
@@ -953,7 +953,7 @@ Additional forms:
   Precedence: the `DSH_TUI_CLAUDE_PERMISSION_MODE` environment variable > the
   remembered pick > Claude settings > `default`. Starting in `bypassPermissions`
   from the remembered pick is announced in the transcript.
-- `/lang` toggles the interface language (see "Interface language").
+- `/lang` switches the interface language (Chinese / English / Japanese; see "Interface language").
 - `/compact` compresses session history. DSH 0.4 supports it in Chat and Minimal. Older Minimal presets may lack compaction. Help and slash completion show availability. Minimal UI only affects the display.
 - `/thinking` toggles extended reasoning display; UI state only — **not persisted**.
 - After startup, the TUI checks npm for a newer version in the background and shows a notification when one is available.

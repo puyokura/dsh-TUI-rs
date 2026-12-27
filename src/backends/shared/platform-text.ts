@@ -27,6 +27,7 @@ import type { LocalizedText } from './localized-text.js'
 export interface PlatformTextEntry {
   readonly zh: LocalizedText
   readonly en: LocalizedText
+  readonly ja: LocalizedText
 }
 
 /**
@@ -37,16 +38,16 @@ export interface PlatformTextEntry {
  * annotation, which would collapse that union to `string`.
  */
 export const PLATFORM_TEXT = Object.freeze({
-  'capability-failed': Object.freeze({ zh: '{{name}} 失败 · {{err}}', en: '{{name}} failed · {{err}}' }),
-  'status-rate-limit-five-hour': Object.freeze({ zh: '5小时', en: '5h' }),
-  'status-rate-limit-seven-day': Object.freeze({ zh: '7天', en: '7d' }),
-  'doctor-unknown': Object.freeze({ zh: '未知', en: 'unknown' }),
-  'effort-invalid': Object.freeze({ zh: '未知推理等级 {{id}}（当前模型可选：{{ids}}）', en: 'Unknown reasoning effort {{id}} (this model offers: {{ids}})' }),
-  'tool-name-bash': Object.freeze({ zh: 'Bash', en: 'Bash' }),
-  'tool-name-edit': Object.freeze({ zh: '编辑', en: 'Edit' }),
-  'rewind-first-message': Object.freeze({ zh: '不能回退到第一条消息之前', en: 'Cannot rewind past the very first message' }),
-  'rename-failed': Object.freeze({ zh: '重命名失败 · {{err}}', en: 'Rename failed · {{err}}' }),
-  'rename-usage': Object.freeze({ zh: '用法  /rename <新名称>', en: 'Usage  /rename <new title>' }),
+  'capability-failed': Object.freeze({ zh: '{{name}} 失败 · {{err}}', ja: '{{name}} 失敗 · {{err}}', en: '{{name}} failed · {{err}}' }),
+  'status-rate-limit-five-hour': Object.freeze({ zh: '5小时', ja: '5時間', en: '5h' }),
+  'status-rate-limit-seven-day': Object.freeze({ zh: '7天', ja: '7日', en: '7d' }),
+  'doctor-unknown': Object.freeze({ zh: '未知', ja: '不明', en: 'unknown' }),
+  'effort-invalid': Object.freeze({ zh: '未知推理等级 {{id}}（当前模型可选：{{ids}}）', ja: '不明な推論強度 {{id}}（このモデルの選択肢：{{ids}}）', en: 'Unknown reasoning effort {{id}} (this model offers: {{ids}})' }),
+  'tool-name-bash': Object.freeze({ zh: 'Bash', ja: 'Bash', en: 'Bash' }),
+  'tool-name-edit': Object.freeze({ zh: '编辑', ja: '編集', en: 'Edit' }),
+  'rewind-first-message': Object.freeze({ zh: '不能回退到第一条消息之前', ja: '最初のメッセージより前には巻き戻せません', en: 'Cannot rewind past the very first message' }),
+  'rename-failed': Object.freeze({ zh: '重命名失败 · {{err}}', ja: '名前の変更に失敗 · {{err}}', en: 'Rename failed · {{err}}' }),
+  'rename-usage': Object.freeze({ zh: '用法  /rename <新名称>', ja: '使い方  /rename <新しい名前>', en: 'Usage  /rename <new title>' }),
 } satisfies Record<string, PlatformTextEntry>)
 
 /** A key of {@link PLATFORM_TEXT}; a typo is a compile error. */

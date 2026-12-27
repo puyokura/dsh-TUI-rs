@@ -2088,12 +2088,11 @@ for (const fullscreen of [false, true]) {
   // 右下角：可选内核行 + 当前内核的箭头标记（用户原话「有箭头或者高亮
   // 表明目前记忆中启动的内核」）。
   check('X1 右下角列出可选内核，当前内核带 ▸ 标记',
-    await settled(() => /▸\s*DSH/.test(chat.screen()) && chat.screen().includes('Claude ·')),
+    await settled(() => /▸\s*DSH/.test(chat.screen()) && chat.screen().includes('Claude')),
     chat.screen().slice(-320))
-  check('X2 Claude 行显示探测到的版本（claude-code v…）',
-    await settled(() => chat.screen().includes('claude-code v2.1.284')),
+  check('X2 welcome 不做自动 probe，也不显示检测中',
+    probes === 0 && !chat.screen().includes('检测中') && !chat.screen().includes('claude-code v2.1.284'),
     'probes=' + probes + ' :: ' + chat.screen().slice(-320))
-  check('X2b 探测只跑一次（组合根那条缝不会被反复打）', probes === 1, 'probes=' + probes)
   await clickChip(chat, '内核')
   check('X3 点「内核」：选择器盖在启动页之上（启动页仍在、没落进对话页）',
     await settled(() => chat.screen().includes('选择内核') && chat.screen().includes('说点什么')),
@@ -2101,6 +2100,9 @@ for (const fullscreen of [false, true]) {
   check('X4 选择器里两行内核都在（DSH 当前、Claude 可选）',
     await settled(() => chat.screen().includes('DeepSeek Harness') && chat.screen().includes('Claude Agent')),
     chat.screen().slice(0, 360))
+  check('X4b 打开选择器后探测只跑一次，Claude 行显示检测到的版本',
+    await settled(() => probes === 1 && chat.screen().includes('claude-code v2.1.284')),
+    'probes=' + probes + ' :: ' + chat.screen().slice(-360))
   await chat.click('Claude Agent')
   check('X5 选中 Claude：走组合根 onSwitchBackend(claude)（不是落进 DSH 对话页）',
     await settled(() => switches.includes('claude')),

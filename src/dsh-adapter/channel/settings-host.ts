@@ -19,7 +19,7 @@ const webCredentialFields = new WeakMap<object, { store: object; owner: object; 
 const WEB_SETTINGS_PAGE: NonNullable<TuiSettingsSection['page']> = Object.freeze({
   id: 'search',
   title: 'Search',
-  descriptions: Object.freeze({ zh: '搜索' }),
+  descriptions: Object.freeze({ zh: '搜索', ja: '検索' }),
 })
 
 /** Credential-reference shape the credentials seam accepts (mirrors the host guard). */
@@ -34,9 +34,9 @@ function credentialRefWrite(text: string): TuiSettingsFieldWrite | undefined {
 
 /** The credential choices 0.2.2-rc.2 offers for each Search/Fetch capability. */
 const BILLING_OPTIONS = [
-  { value: 'auto', label: 'Auto', descriptions: { zh: '自动' } },
-  { value: 'account', label: 'Account', descriptions: { zh: '账号' } },
-  { value: 'api-key', label: 'API key', descriptions: { zh: 'API 密钥' } },
+  { value: 'auto', label: 'Auto', descriptions: { zh: '自动', ja: '自動' } },
+  { value: 'account', label: 'Account', descriptions: { zh: '账号', ja: 'アカウント' } },
+  { value: 'api-key', label: 'API key', descriptions: { zh: 'API 密钥', ja: 'API キー' } },
 ] as const
 
 /** Forms over the host's web settings; provider selection remains owned by DSH. */
@@ -119,8 +119,10 @@ export function webSettingsSections(ctx: ServiceLookup, namespaces: readonly Set
     path: readonly string[]
     label: string
     zh: string
+    ja: string
     hint: string
     hintZh: string
+    hintJa: string
     ns: string | undefined
     owner: object | undefined
     ref: string
@@ -135,9 +137,9 @@ export function webSettingsSections(ctx: ServiceLookup, namespaces: readonly Set
       slot: options.path.join('.'),
     })
     return {
-      path: options.path, label: options.label, descriptions: { zh: options.zh }, kind: 'text',
+      path: options.path, label: options.label, descriptions: { zh: options.zh, ja: options.ja }, kind: 'text',
       secret: { ref: options.ref, authorization },
-      hint: options.hint, hintDescriptions: { zh: options.hintZh },
+      hint: options.hint, hintDescriptions: { zh: options.hintZh, ja: options.hintJa },
     }
   }
   // The Search key control follows the selected provider. With the rc.2 split
@@ -162,28 +164,33 @@ export function webSettingsSections(ctx: ServiceLookup, namespaces: readonly Set
   const routeSearchKey = automaticRouteRef === undefined || automaticRouteRef === searchRef
     ? undefined
     : secretField({
-      path: ['searchApiKey'], label: 'Search API key', zh: '搜索 API 密钥',
+      path: ['searchApiKey'], label: 'Search API key', zh: '搜索 API 密钥', ja: '検索 API キー',
       hint: 'Paste the key for the Search API route (its searchApiKeyEnv reference, or the shared DEEPSEEK_API_KEY). Under Automatic, conversations not on a DeepSeek model route use it. Saved keys are never displayed.',
       hintZh: '粘贴搜索 API 路由所用密钥（searchApiKeyEnv 引用；未设置时为共享的 DEEPSEEK_API_KEY）。「自动」下，非 DeepSeek 模型路由的会话使用它，保存后不再显示原值。',
+      hintJa: '検索 API ルートのキーを貼り付けてください（searchApiKeyEnv の参照、または共有の DEEPSEEK_API_KEY）。「自動」では DeepSeek モデルルート以外の会話で使われます。保存したキーは表示されません。',
       ns: apiNs, owner: apiOwner, ref: automaticRouteRef,
     })
   const searchKey = secretField({
     path: pinnedSearch ? ['searchApiKey'] : ['apiKey'],
     label: routeSearchKey === undefined ? 'API key' : 'Messages API key',
     zh: routeSearchKey === undefined ? 'API 密钥' : 'Messages API 密钥',
+    ja: routeSearchKey === undefined ? 'API キー' : 'Messages API キー',
     ...(automaticSearch
       ? {
         hint: 'Paste a key for Messages search (its apiKeyEnv reference, or DEEPSEEK_API_KEY). Under Automatic, conversations on a DeepSeek model route use it. Saved keys are never displayed.',
         hintZh: '粘贴 Messages 搜索所用密钥（apiKeyEnv 引用；未设置时为 DEEPSEEK_API_KEY）。「自动」下，DeepSeek 模型路由的会话使用它，保存后不再显示原值。',
+        hintJa: 'Messages 検索のキーを貼り付けてください（apiKeyEnv の参照、または DEEPSEEK_API_KEY）。「自動」では DeepSeek モデルルートの会話で使われます。保存したキーは表示されません。',
       }
       : pinnedSearch
         ? {
           hint: 'Paste the key for the pinned Search endpoint (its searchApiKeyEnv reference, or the shared DEEPSEEK_API_KEY). Saved keys are never displayed.',
           hintZh: '粘贴固定搜索端点所用密钥（searchApiKeyEnv 引用，未设置时为共享的 DEEPSEEK_API_KEY），保存后不再显示原值。',
+          hintJa: '固定した検索エンドポイントのキーを貼り付けてください（searchApiKeyEnv の参照、未設定時は共有の DEEPSEEK_API_KEY）。保存したキーは表示されません。',
         }
         : {
           hint: 'Paste a key for the selected search API (the active DeepSeek API-key route reference; DEEPSEEK_API_KEY when no route is configured). Saved keys are never displayed.',
           hintZh: '粘贴当前搜索 API 的密钥（跟随当前 DeepSeek API 密钥路由的引用；没有该路由时为 DEEPSEEK_API_KEY），保存后不再显示原值。',
+          hintJa: '選択した検索 API のキーを貼り付けてください（現在の DeepSeek API キールートの参照、ルート未設定時は DEEPSEEK_API_KEY）。保存したキーは表示されません。',
         }),
     ns: searchNs, owner: searchOwner, ref: searchRef,
   })
@@ -198,9 +205,10 @@ export function webSettingsSections(ctx: ServiceLookup, namespaces: readonly Set
   const fetchKey = fetchRef === undefined || shownSearchRefs.has(fetchRef)
     ? undefined
     : secretField({
-      path: ['fetchApiKey'], label: 'Fetch API key', zh: '抓取 API 密钥',
+      path: ['fetchApiKey'], label: 'Fetch API key', zh: '抓取 API 密钥', ja: 'フェッチ API キー',
       hint: 'Paste the key for the Fetch endpoint (its fetchApiKeyEnv reference, or the active DeepSeek API-key route reference when it shares the Search key). Saved keys are never displayed.',
       hintZh: '粘贴抓取端点所用密钥（fetchApiKeyEnv 引用；与搜索共用密钥时跟随当前路由引用），保存后不再显示原值。',
+      hintJa: '取得エンドポイントのキーを貼り付けてください（fetchApiKeyEnv の参照、検索キーを共有する場合は現在のルート参照に従います）。保存したキーは表示されません。',
       ns: apiNs, owner: apiOwner, ref: fetchRef,
     })
   // Only a base layer that pins a provider hides Automatic: the settings
@@ -215,10 +223,10 @@ export function webSettingsSections(ctx: ServiceLookup, namespaces: readonly Set
     : baseProvider === undefined || baseProvider === null || baseProvider === ''
   const sections: TuiSettingsSection[] = []
   if (webNs !== undefined) sections.push({
-    ns: webNs, title: 'Web search', descriptions: { zh: '网页搜索' }, page: WEB_SETTINGS_PAGE,
+    ns: webNs, title: 'Web search', descriptions: { zh: '网页搜索', ja: 'ウェブ検索' }, page: WEB_SETTINGS_PAGE,
     fields: [
       {
-        path: ['searchProvider'], label: 'Search', descriptions: { zh: '搜索' }, kind: 'text',
+        path: ['searchProvider'], label: 'Search', descriptions: { zh: '搜索', ja: '検索' }, kind: 'text',
         // The unset selection is the per-route Automatic mode (0.2.2-rc.5+), not the
         // legacy Messages provider, so it clears the user layer. A host whose
         // base layer still pins the provider keeps its value and hides the
@@ -241,21 +249,24 @@ export function webSettingsSections(ctx: ServiceLookup, namespaces: readonly Set
           zh: automaticOffered
             ? '选择「自动」、「搜索 API」或 Messages 搜索。「自动」在 DeepSeek 模型路由上使用 Messages 搜索，其他路由使用搜索 API；也可输入自定义提供者 ID。'
             : '选择 DeepSeek Search API 或 Messages 搜索，也可输入自定义提供者 ID。',
+          ja: automaticOffered
+            ? '「自動」、「検索 API」または Messages 検索を選択します。「自動」は DeepSeek モデルルートでは Messages 検索、それ以外のルートでは検索 API を使います。カスタムプロバイダー ID も入力できます。'
+            : 'DeepSeek 検索 API または Messages 検索を選択します。カスタムプロバイダー ID も入力できます。',
         },
         options: [
           ...(automaticOffered
-            ? [{ value: 'automatic', label: 'Automatic', descriptions: { zh: '自动' } }]
+            ? [{ value: 'automatic', label: 'Automatic', descriptions: { zh: '自动', ja: '自動' } }]
             : []),
-          { value: 'deepseek-search-api', label: 'Search API', descriptions: { zh: '搜索 API' } },
+          { value: 'deepseek-search-api', label: 'Search API', descriptions: { zh: '搜索 API', ja: '検索 API' } },
           { value: 'deepseek-official', label: 'Messages' },
         ],
       },
       {
-        path: ['fetchProvider'], label: 'Fetch', descriptions: { zh: '抓取' }, kind: 'text',
+        path: ['fetchProvider'], label: 'Fetch', descriptions: { zh: '抓取', ja: 'フェッチ' }, kind: 'text',
         hint: 'Select DeepSeek Fetch API or local HTTP fetch. Changes apply to the next operation.',
-        hintDescriptions: { zh: '选择 DeepSeek Fetch API 或本地 HTTP 抓取，保存后从下一次操作生效。' },
+        hintDescriptions: { zh: '选择 DeepSeek Fetch API 或本地 HTTP 抓取，保存后从下一次操作生效。', ja: 'DeepSeek Fetch API かローカル HTTP フェッチを選択します。変更は次の操作から適用されます。' },
         options: [
-          { value: 'deepseek-fetch-api', label: 'Fetch API', descriptions: { zh: '抓取 API' } },
+          { value: 'deepseek-fetch-api', label: 'Fetch API', descriptions: { zh: '抓取 API', ja: 'フェッチ API' } },
           { value: 'http', label: 'HTTP' },
         ],
       },
@@ -265,7 +276,7 @@ export function webSettingsSections(ctx: ServiceLookup, namespaces: readonly Set
     ],
   })
   const countField: TuiSettingsField = {
-    path: ['count'], label: 'Search result count', descriptions: { zh: '搜索结果数' }, kind: 'number',
+    path: ['count'], label: 'Search result count', descriptions: { zh: '搜索结果数', ja: '検索結果の件数' }, kind: 'number',
     parse(text) {
       if (text.trim() === '') return { kind: 'clear' }
       const value = Number(text)
@@ -273,67 +284,67 @@ export function webSettingsSections(ctx: ServiceLookup, namespaces: readonly Set
     },
   }
   const sendOriginalQuestionField: TuiSettingsField = {
-    path: ['sendOriginalQuestion'], label: 'Send original question', descriptions: { zh: '发送原始问题' }, kind: 'boolean',
+    path: ['sendOriginalQuestion'], label: 'Send original question', descriptions: { zh: '发送原始问题', ja: '元の質問を送信' }, kind: 'boolean',
     hint: 'Send up to 128 characters of the latest user prompt with the search query.',
-    hintDescriptions: { zh: '搜索时附带最近一条用户提示，最多 128 个字符。' },
+    hintDescriptions: { zh: '搜索时附带最近一条用户提示，最多 128 个字符。', ja: '検索クエリとともに、最新のユーザープロンプトの先頭 128 文字までを送信します。' },
   }
   sections.push({
     ns: apiNs, title: 'DeepSeek Search / Fetch API',
-    descriptions: { zh: 'DeepSeek 搜索 / 抓取 API' }, page: WEB_SETTINGS_PAGE,
+    descriptions: { zh: 'DeepSeek 搜索 / 抓取 API', ja: 'DeepSeek 検索 / フェッチ API' }, page: WEB_SETTINGS_PAGE,
     fields: splitApi
       ? [
         countField,
         sendOriginalQuestionField,
         {
-          path: ['searchBaseURL'], label: 'Search API base URL', descriptions: { zh: '搜索 API 基础地址' }, kind: 'text',
+          path: ['searchBaseURL'], label: 'Search API base URL', descriptions: { zh: '搜索 API 基础地址', ja: '検索 API ベース URL' }, kind: 'text',
           hint: 'Optional Search endpoint including its path prefix; /search is appended. Pinning one takes Search off the conversation billing credential.',
-          hintDescriptions: { zh: '可选的搜索端点（含路径前缀，末尾自动追加 /search）。固定后搜索不再跟随会话的计费凭据。' },
+          hintDescriptions: { zh: '可选的搜索端点（含路径前缀，末尾自动追加 /search）。固定后搜索不再跟随会话的计费凭据。', ja: '省略可能な検索エンドポイント（パスプレフィックスを含む。末尾に /search が自動で追加されます）。固定すると検索は会話の課金認証情報に従わなくなります。' },
         },
         {
-          path: ['searchApiKeyEnv'], label: 'Search API key reference', descriptions: { zh: '搜索 API 密钥引用' }, kind: 'text',
+          path: ['searchApiKeyEnv'], label: 'Search API key reference', descriptions: { zh: '搜索 API 密钥引用', ja: '検索 API キー参照' }, kind: 'text',
           parse: credentialRefWrite,
           hint: 'Credential reference the pinned Search endpoint uses; empty falls back to DEEPSEEK_API_KEY, or to the billing credential when no endpoint is pinned.',
-          hintDescriptions: { zh: '固定搜索端点使用的凭据引用；留空时回退 DEEPSEEK_API_KEY，未固定端点时改用计费凭据。' },
+          hintDescriptions: { zh: '固定搜索端点使用的凭据引用；留空时回退 DEEPSEEK_API_KEY，未固定端点时改用计费凭据。', ja: '固定した検索エンドポイントが使う認証情報の参照。空なら DEEPSEEK_API_KEY にフォールバックし、エンドポイント未固定なら課金認証情報を使います。' },
         },
         {
-          path: ['searchBilling'], label: 'Search billing', descriptions: { zh: '搜索计费凭据' }, kind: 'select',
+          path: ['searchBilling'], label: 'Search billing', descriptions: { zh: '搜索计费凭据', ja: '検索の課金' }, kind: 'select',
           options: BILLING_OPTIONS,
           hint: 'Credential Search sends without its own endpoint/key. Auto follows the conversation.',
-          hintDescriptions: { zh: '搜索未固定自身端点/密钥时使用的凭据；自动跟随会话。' },
+          hintDescriptions: { zh: '搜索未固定自身端点/密钥时使用的凭据；自动跟随会话。', ja: '検索が独自のエンドポイント/キーを持たない場合に使う認証情報。自動なら会話に従います。' },
         },
         {
-          path: ['fetchBaseURL'], label: 'Fetch API base URL', descriptions: { zh: '抓取 API 基础地址' }, kind: 'text',
+          path: ['fetchBaseURL'], label: 'Fetch API base URL', descriptions: { zh: '抓取 API 基础地址', ja: 'フェッチ API ベース URL' }, kind: 'text',
           hint: 'Optional Fetch endpoint including its path prefix; /fetch is appended. Pinning one takes Fetch off the conversation billing credential.',
-          hintDescriptions: { zh: '可选的抓取端点（含路径前缀，末尾自动追加 /fetch）。固定后抓取不再跟随会话的计费凭据。' },
+          hintDescriptions: { zh: '可选的抓取端点（含路径前缀，末尾自动追加 /fetch）。固定后抓取不再跟随会话的计费凭据。', ja: '省略可能なフェッチエンドポイント（パスプレフィックスを含む。末尾に /fetch が自動で追加されます）。固定するとフェッチは会話の課金認証情報に従わなくなります。' },
         },
         {
-          path: ['fetchApiKeyEnv'], label: 'Fetch API key reference', descriptions: { zh: '抓取 API 密钥引用' }, kind: 'text',
+          path: ['fetchApiKeyEnv'], label: 'Fetch API key reference', descriptions: { zh: '抓取 API 密钥引用', ja: 'フェッチ API キー参照' }, kind: 'text',
           parse: credentialRefWrite,
           hint: 'Credential reference the pinned Fetch endpoint uses; empty falls back to DEEPSEEK_API_KEY, or to the billing credential when no endpoint is pinned.',
-          hintDescriptions: { zh: '固定抓取端点使用的凭据引用；留空时回退 DEEPSEEK_API_KEY，未固定端点时改用计费凭据。' },
+          hintDescriptions: { zh: '固定抓取端点使用的凭据引用；留空时回退 DEEPSEEK_API_KEY，未固定端点时改用计费凭据。', ja: '固定したフェッチエンドポイントが使う認証情報の参照。空なら DEEPSEEK_API_KEY にフォールバックし、エンドポイント未固定なら課金認証情報を使います。' },
         },
         {
-          path: ['fetchBilling'], label: 'Fetch billing', descriptions: { zh: '抓取计费凭据' }, kind: 'select',
+          path: ['fetchBilling'], label: 'Fetch billing', descriptions: { zh: '抓取计费凭据', ja: 'フェッチの課金' }, kind: 'select',
           options: BILLING_OPTIONS,
           hint: 'Credential Fetch sends without its own endpoint/key. Auto follows the conversation.',
-          hintDescriptions: { zh: '抓取未固定自身端点/密钥时使用的凭据；自动跟随会话。' },
+          hintDescriptions: { zh: '抓取未固定自身端点/密钥时使用的凭据；自动跟随会话。', ja: 'フェッチが独自のエンドポイント/キーを持たない場合に使う認証情報。自動なら会話に従います。' },
         },
       ]
       : [
         {
-          path: ['baseURL'], label: 'API base URL', descriptions: { zh: 'API 基础地址' }, kind: 'text',
+          path: ['baseURL'], label: 'API base URL', descriptions: { zh: 'API 基础地址', ja: 'API ベース URL' }, kind: 'text',
           hint: 'Include the path prefix, without /search or /fetch.',
-          hintDescriptions: { zh: '包含路径前缀，不含末尾的 /search 或 /fetch。' },
+          hintDescriptions: { zh: '包含路径前缀，不含末尾的 /search 或 /fetch。', ja: 'パスプレフィックスを含め、末尾の /search や /fetch は含めません。' },
         },
         countField,
         sendOriginalQuestionField,
       ],
   })
   if (messagesNs !== undefined) sections.push({
-    ns: messagesNs, title: 'DeepSeek Messages search', descriptions: { zh: 'DeepSeek Messages 搜索' }, page: WEB_SETTINGS_PAGE,
+    ns: messagesNs, title: 'DeepSeek Messages search', descriptions: { zh: 'DeepSeek Messages 搜索', ja: 'DeepSeek Messages 検索' }, page: WEB_SETTINGS_PAGE,
     fields: [
-      { path: ['baseURL'], label: 'Messages API base URL', descriptions: { zh: 'Messages API 基础地址' }, kind: 'text' },
-      { path: ['maxUses'], label: 'Maximum searches per request', descriptions: { zh: '每次请求的最大搜索次数' }, kind: 'number',
+      { path: ['baseURL'], label: 'Messages API base URL', descriptions: { zh: 'Messages API 基础地址', ja: 'Messages API ベース URL' }, kind: 'text' },
+      { path: ['maxUses'], label: 'Maximum searches per request', descriptions: { zh: '每次请求的最大搜索次数', ja: '1 リクエストあたりの最大検索回数' }, kind: 'number',
         parse(text) {
           if (text.trim() === '') return { kind: 'clear' }
           const value = Number(text)

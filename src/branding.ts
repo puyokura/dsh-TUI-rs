@@ -119,22 +119,22 @@ export function brandThemeFor(brand: Brand, themeName: ThemeName): string | unde
 
 /** 开屏欢迎语（品牌档；deepseek 沿用 i18n 的 `logo-tagline`）。英文两行以
  *  `\n` 分隔，渲染层按行拆开居中。 */
-export const BRAND_TAGLINE: Readonly<Record<Brand, { readonly zh: string; readonly en: string }>> = Object.freeze({
-  deepseek: Object.freeze({ zh: '', en: '' }),
-  codex: Object.freeze({ zh: '用 Codex 构建一切', en: 'Build anything with Codex' }),
-  claude: Object.freeze({ zh: '创造精彩，守护关键。', en: "Create what's exciting.\nMaintain what's essential." }),
+export const BRAND_TAGLINE: Readonly<Record<Brand, { readonly zh: string; readonly en: string; readonly ja: string }>> = Object.freeze({
+  deepseek: Object.freeze({ zh: '', ja: '', en: '' }),
+  codex: Object.freeze({ zh: '用 Codex 构建一切', ja: 'Codex で何でも作る', en: 'Build anything with Codex' }),
+  claude: Object.freeze({ zh: '创造精彩，守护关键。', ja: '心躍るものを作り、\n大切なものを守る。', en: "Create what's exciting.\nMaintain what's essential." }),
 })
 
 /** `/settings` 里 `dsh-tui.brand` 的选项（结构与 `SPLASH_FONT_OPTIONS` 同形）。 */
 export const BRAND_SETTING_OPTIONS: readonly {
   readonly value: BrandSetting
   readonly label: string
-  readonly descriptions: { readonly zh: string }
+  readonly descriptions: { readonly zh: string; readonly ja: string }
 }[] = [
-  { value: 'auto', label: 'Follow backend (default)', descriptions: { zh: '跟随后端（默认）' } },
-  { value: 'deepseek', label: 'DeepSeek (mist blue)', descriptions: { zh: 'DeepSeek（雾蓝）' } },
-  { value: 'claude', label: 'Claude Code (orange)', descriptions: { zh: 'Claude Code（橙）' } },
-  { value: 'codex', label: 'Codex (lavender)', descriptions: { zh: 'Codex（薰衣草紫）' } },
+  { value: 'auto', label: 'Follow backend (default)', descriptions: { zh: '跟随后端（默认）', ja: 'バックエンドに従う（既定）' } },
+  { value: 'deepseek', label: 'DeepSeek (mist blue)', descriptions: { zh: 'DeepSeek（雾蓝）', ja: 'DeepSeek（ミストブルー）' } },
+  { value: 'claude', label: 'Claude Code (orange)', descriptions: { zh: 'Claude Code（橙）', ja: 'Claude Code（オレンジ）' } },
+  { value: 'codex', label: 'Codex (lavender)', descriptions: { zh: 'Codex（薰衣草紫）', ja: 'Codex（ラベンダー）' } },
 ]
 
 // ── 品牌的运行时镜像（ThemeProvider 在 Chat 外层，拿不到 channel prop） ──────

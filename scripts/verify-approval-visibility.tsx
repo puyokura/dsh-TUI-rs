@@ -92,8 +92,8 @@ const plainText = (frames: string[]) => frames
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
-const APPROVAL_TITLE = /等待审批|Awaiting approval/
-const SETTINGS_TITLE = /Plugin settings|插件设置|No configurable plugin settings|没有可配置的插件设置/
+const APPROVAL_TITLE = /等待审批|Awaiting approval|承認待ち/
+const SETTINGS_TITLE = /Plugin settings|插件设置|No configurable plugin settings|没有可配置的插件设置|プラグイン設定|設定可能なプラグイン設定がありません/
 const QUESTION_HEADER = 'Probe question'
 
 const fakeApprovalReq = (callId: string, command: string) => ({

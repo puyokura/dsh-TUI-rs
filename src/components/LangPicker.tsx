@@ -6,7 +6,7 @@ import { Select } from './Select.js'
 import { HintLine } from './design-system/HintLine.js'
 
 /**
- * `/lang` en/zh picker: bare `/lang` opens this picker (the current language
+ * `/lang` language picker: bare `/lang` opens this picker (the current language
  * marked) and Enter applies the choice through the same path as `/lang <id>`.
  */
 export function LangPicker({
@@ -31,8 +31,8 @@ export function LangPicker({
         <Select
           options={LANGS.map(lang => ({
             value: lang,
-            label: lang === 'zh' ? '中文' : 'English',
-            description: t(lang === 'zh' ? 'lang-zh-desc' : 'lang-en-desc'),
+            label: lang === 'zh' ? '中文' : lang === 'en' ? 'English' : '日本語',
+            description: t(lang === 'zh' ? 'lang-zh-desc' : lang === 'en' ? 'lang-en-desc' : 'lang-ja-desc'),
           }))}
           focusIndex={focusIndex}
           selectedValue={currentLang}

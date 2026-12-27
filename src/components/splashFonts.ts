@@ -46,6 +46,8 @@ export interface SplashFont {
   readonly label: string
   /** 同一句的英文（面板的 en 侧；`label` 只服务 zh）。 */
   readonly labelEn: string
+  /** 同一句的日文（面板的 ja 侧）。 */
+  readonly labelJa: string
   /** 字身宽度（列）。 */
   readonly glyphWidth: number
   readonly glyphs: GlyphTable
@@ -348,6 +350,7 @@ const BOTTOM_WORD = 'HARNESS'
 interface FaceData {
   readonly zh: string
   readonly en: string
+  readonly ja: string
   readonly glyphs: GlyphTable
   readonly fallback: GlyphRows
   /** 固定字距档（见 `SplashFont.uniformKerning`）；不声明走等宽契约求解器。 */
@@ -360,6 +363,7 @@ const font = (id: SplashFontId, face: FaceData): SplashFont => {
     id,
     label: face.zh,
     labelEn: face.en,
+    labelJa: face.ja,
     glyphWidth,
     glyphs: face.glyphs,
     fallback: face.fallback,
@@ -434,18 +438,18 @@ export function resolveSplashTitleFont(
  * 进这里，它们只在各自日期覆盖（见 `pickSplashFont` 的调用方）。
  */
 const SPLASH_FONT_TABLE: Record<SplashFontId, SplashFont> = {
-  bold: font('bold', { zh: '加粗（基准款）', en: 'Bold (base)', glyphs: BOLD_GLYPHS, fallback: BOLD_FALLBACK }),
-  square: font('square', { zh: '方角实心', en: 'Square solid', glyphs: applyTable(BOLD_GLYPHS, SQUARE), fallback: applyRows(BOLD_FALLBACK, SQUARE) }),
-  bevel: font('bevel', { zh: '半立体', en: 'Bevel', glyphs: applyTable(BOLD_GLYPHS, BEVEL), fallback: applyRows(BOLD_FALLBACK, BEVEL) }),
-  wide: font('wide', { zh: '宽体', en: 'Wide', glyphs: applyTable(BOLD_GLYPHS, WIDE), fallback: applyRows(BOLD_FALLBACK, WIDE) }),
-  dot: font('dot', { zh: '点阵灰度', en: 'Dot matrix', glyphs: applyTable(BOLD_GLYPHS, DOT), fallback: applyRows(BOLD_FALLBACK, DOT) }),
-  stencil: font('stencil', { zh: '镂空模板', en: 'Stencil', glyphs: applyTable(BOLD_GLYPHS, STENCIL), fallback: applyRows(BOLD_FALLBACK, STENCIL) }),
-  classic: font('classic', { zh: '细笔（经典）', en: 'Thin (classic)', glyphs: CLASSIC_GLYPHS, fallback: CLASSIC_FALLBACK }),
-  slab: font('slab', { zh: '方板（实心横笔）', en: 'Slab (solid bars)', glyphs: SLAB_GLYPHS, fallback: SLAB_FALLBACK }),
+  bold: font('bold', { zh: '加粗（基准款）', ja: 'ボールド（基準）', en: 'Bold (base)', glyphs: BOLD_GLYPHS, fallback: BOLD_FALLBACK }),
+  square: font('square', { zh: '方角实心', ja: 'スクエア（実線）', en: 'Square solid', glyphs: applyTable(BOLD_GLYPHS, SQUARE), fallback: applyRows(BOLD_FALLBACK, SQUARE) }),
+  bevel: font('bevel', { zh: '半立体', ja: 'ベベル', en: 'Bevel', glyphs: applyTable(BOLD_GLYPHS, BEVEL), fallback: applyRows(BOLD_FALLBACK, BEVEL) }),
+  wide: font('wide', { zh: '宽体', ja: 'ワイド', en: 'Wide', glyphs: applyTable(BOLD_GLYPHS, WIDE), fallback: applyRows(BOLD_FALLBACK, WIDE) }),
+  dot: font('dot', { zh: '点阵灰度', ja: 'ドットマトリクス', en: 'Dot matrix', glyphs: applyTable(BOLD_GLYPHS, DOT), fallback: applyRows(BOLD_FALLBACK, DOT) }),
+  stencil: font('stencil', { zh: '镂空模板', ja: 'ステンシル', en: 'Stencil', glyphs: applyTable(BOLD_GLYPHS, STENCIL), fallback: applyRows(BOLD_FALLBACK, STENCIL) }),
+  classic: font('classic', { zh: '细笔（经典）', ja: 'シン（クラシック）', en: 'Thin (classic)', glyphs: CLASSIC_GLYPHS, fallback: CLASSIC_FALLBACK }),
+  slab: font('slab', { zh: '方板（实心横笔）', ja: 'スラブ（実線バー）', en: 'Slab (solid bars)', glyphs: SLAB_GLYPHS, fallback: SLAB_FALLBACK }),
   // shadow 声明固定字距 1：等宽契约在 10 列字身上最紧解出 5/7（mod-8 算术，
   // 见 uniformKerning 注释），叠上字形自带的左右留白，字间空 7-9 列——用户
   // 反馈「间隔太宽」。两行同 1 列字距后空隙 2-4 列，下排渲染层半差居中。
-  shadow: font('shadow', { zh: '立体弧角（ANSI Shadow）', en: 'Shadow (ANSI)', glyphs: SHADOW_GLYPHS, fallback: SHADOW_FALLBACK, uniformKerning: 1 }),
+  shadow: font('shadow', { zh: '立体弧角（ANSI Shadow）', ja: 'シャドウ（ANSI）', en: 'Shadow (ANSI)', glyphs: SHADOW_GLYPHS, fallback: SHADOW_FALLBACK, uniformKerning: 1 }),
 }
 
 /** 轮换池（渲染侧只读这一份；表的书写顺序即轮换顺序）。 */
@@ -487,7 +491,7 @@ export function splashFontIdOf(setting: SplashFontSetting): string | undefined {
 export interface SplashFontOption {
   readonly value: SplashFontSetting
   readonly label: string
-  readonly descriptions: { readonly zh: string }
+  readonly descriptions: { readonly zh: string; readonly ja: string }
 }
 
 /**
@@ -495,8 +499,8 @@ export interface SplashFontOption {
  * 就自动出现在面板里，不漏项。标签的 en 侧取 `labelEn`、zh 侧取 `label`。
  */
 export const SPLASH_FONT_OPTIONS: readonly SplashFontOption[] = [
-  { value: SPLASH_FONT_DAILY, label: 'Daily rotation (default)', descriptions: { zh: '按天轮换（默认）' } },
-  ...SPLASH_FONTS.map(font => ({ value: font.id, label: font.labelEn, descriptions: { zh: font.label } })),
+  { value: SPLASH_FONT_DAILY, label: 'Daily rotation (default)', descriptions: { zh: '按天轮换（默认）', ja: '日替わり（既定）' } },
+  ...SPLASH_FONTS.map(font => ({ value: font.id, label: font.labelEn, descriptions: { zh: font.label, ja: font.labelJa } })),
 ]
 
 /** 找不到 id 时退回基准款（设置项写错不该让开屏挂掉）。 */

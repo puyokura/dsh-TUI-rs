@@ -1250,7 +1250,7 @@ export function Chat({
   }, [launchpadShown, channel.ready])
   const canInstallSdk = onResolveSdkInstall !== undefined
   const { currentId: kernelCurrentId, options: kernelOptions, open: openKernelPicker, pick: pickKernel, pickById: pickKernelById, reprobe: reprobeKernels, refresh: refreshKernels } = useKernelPicker({
-    channel, kernelVersion, kernelEntries, customAcp, launchpadShown, onProbeKernels, onSwitchBackend, canInstallSdk, dispatchOverlay,
+    channel, kernelVersion, kernelEntries, customAcp, onProbeKernels, onSwitchBackend, canInstallSdk, dispatchOverlay,
   })
   /** 自定义 ACP 后端管理向导：经 QuestionStore 无头交互增删改，完成后热刷新 /kernel 目录并重探。 */
   const openCustomAcpWizard = (): void => {
@@ -3579,9 +3579,9 @@ export function Chat({
         return true
       }
       case 'lang': {
-        // `/lang` shows the current UI language, `/lang en|zh` switches
+        // `/lang` shows the current UI language, `/lang en|zh|ja` switches
         // (hot-swap, persisted to ~/.dsh-tui/lang.json), bare `/lang` opens
-        // the en/zh picker. Precedence on next launch: DSH_TUI_LANG >
+        // the language picker. Precedence on next launch: DSH_TUI_LANG >
         // settings.yaml `dsh-tui.lang` > cordis.yml `lang` > the persisted
         // choice.
         const parts = rawInput.trim().split(/\s+/).filter(Boolean)
@@ -3606,7 +3606,7 @@ export function Chat({
         setHelpOpen(false)
         dispatchOverlay({
           type: 'open',
-          overlay: { kind: 'lang', index: getLang() === 'zh' ? 0 : 1 },
+          overlay: { kind: 'lang', index: Math.max(0, LANGS.indexOf(getLang())) },
         })
         return true
       }

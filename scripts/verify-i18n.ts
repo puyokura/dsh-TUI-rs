@@ -1,7 +1,7 @@
 /**
  * i18n 字典静态门禁（verify:build 的一环）：类型系统管不到的六类静默失败——
- *   1. 语言完整性：非 cmd-desc-* 条目必须同时携带 zh 与 en（cmd-desc-* 的 en
- *      真源在命令注册表，字典只带 zh，见 i18n.ts 的 tOr 注释）；
+ *   1. 语言完整性：非 cmd-desc-* 条目必须同时携带 zh、en 与 ja（cmd-desc-* 的 en
+ *      真源在命令注册表，字典带 zh、ja，见 i18n.ts 的 tOr 注释）；
  *   2. 占位符：单花括号 `{name}` 是 `{{name}}` 的手误，t() 不替换、原样上屏；
  *      zh/en 的 `{{name}}` 名字集合互不为子集时视为改名漂移（一侧刻意省略
  *      占位符是合法本地化，如 en 单数句去掉 {{n}}，所以只拦"两侧都有但
@@ -84,7 +84,8 @@ const singleBrace = /(?<!\{)\{(\w+)\}(?!\})/
 for (const [key, entry] of Object.entries(i18nDict)) {
   if (entry.zh === undefined) fail(`${key}: 缺 zh`)
   if (entry.en === undefined && !key.startsWith('cmd-desc-')) fail(`${key}: 缺 en`)
-  for (const lang of ['zh', 'en'] as const) {
+  if (entry.ja === undefined) fail(`${key}: 缺 ja`)
+  for (const lang of ['zh', 'en', 'ja'] as const) {
     for (const form of forms(entry[lang])) {
       const m = singleBrace.exec(form)
       if (m) fail(`${key}.${lang}: 单花括号 {${m[1]}}——t() 不替换，应为 {{${m[1]}}}`)
@@ -92,8 +93,12 @@ for (const [key, entry] of Object.entries(i18nDict)) {
   }
   const zh = placeholders(entry.zh)
   const en = placeholders(entry.en)
+  const ja = placeholders(entry.ja)
   if (entry.en !== undefined && !isSubset(zh, en) && !isSubset(en, zh)) {
     fail(`${key}: 占位符名不一致 zh={{${[...zh].join(',')}}} en={{${[...en].join(',')}}}`)
+  }
+  if (entry.ja !== undefined && (!isSubset(zh, ja) || (entry.en !== undefined && !isSubset(en, ja)))) {
+    fail(`${key}: 占位符名不一致 ja={{${[...ja].join(',')}}} zh={{${[...zh].join(',')}}} en={{${[...en].join(',')}}}`)
   }
 }
 
@@ -147,7 +152,8 @@ for (const { module, dict } of BACKEND_TEXT_MODULES) {
   for (const [key, entry] of Object.entries(dict)) {
     if (entry.zh === undefined) fail(`${module}: ${key}: 缺 zh`)
     if (entry.en === undefined) fail(`${module}: ${key}: 缺 en`)
-    for (const lang of ['zh', 'en'] as const) {
+    if (entry.ja === undefined) fail(`${module}: ${key}: 缺 ja`)
+    for (const lang of ['zh', 'en', 'ja'] as const) {
       for (const form of forms(entry[lang])) {
         const m = singleBrace.exec(form)
         if (m) fail(`${module}: ${key}.${lang}: 单花括号 {${m[1]}}——模板只替换 {{${m[1]}}}`)
@@ -155,8 +161,12 @@ for (const { module, dict } of BACKEND_TEXT_MODULES) {
     }
     const zh = placeholders(entry.zh)
     const en = placeholders(entry.en)
+    const ja = placeholders(entry.ja)
     if (entry.en !== undefined && !isSubset(zh, en) && !isSubset(en, zh)) {
       fail(`${module}: ${key}: 占位符名不一致 zh={{${[...zh].join(',')}}} en={{${[...en].join(',')}}}`)
+    }
+    if (entry.ja !== undefined && (!isSubset(zh, ja) || (entry.en !== undefined && !isSubset(en, ja)))) {
+      fail(`${module}: ${key}: 占位符名不一致 ja={{${[...ja].join(',')}}} zh={{${[...zh].join(',')}}} en={{${[...en].join(',')}}}`)
     }
   }
 }
@@ -169,7 +179,7 @@ for (const { module, dict } of BACKEND_TEXT_MODULES) {
 // 都会红。性质：防的是"副本被重新引入"，不是防键缺失（缺键由存在性检查兜住）。
 const PLATFORM_TEXT_CONSUMERS: readonly {
   readonly module: string
-  readonly dict: Readonly<Record<string, { readonly zh?: I18nText; readonly en?: I18nText }>>
+  readonly dict: Readonly<Record<string, { readonly zh?: I18nText; readonly en?: I18nText; readonly ja?: I18nText }>>
   readonly keys: readonly PlatformTextKey[]
 }[] = [
   {
@@ -191,7 +201,7 @@ for (const key of platformKeys) {
     fail(`i18nDict: ${key}: 平台文案没有展开——${PLATFORM_TEXT_SOURCE} 的每个键都必须出现在宿主字典里`)
     continue
   }
-  for (const lang of ['zh', 'en'] as const) {
+  for (const lang of ['zh', 'en', 'ja'] as const) {
     if (entry[lang] !== PLATFORM_TEXT[key][lang]) {
       fail(`i18nDict: ${key}.${lang}: 与 ${PLATFORM_TEXT_SOURCE} 不一致（宿主字典不得另存一份副本）${JSON.stringify(entry[lang])} ≠ ${JSON.stringify(PLATFORM_TEXT[key][lang])}`)
     }
@@ -210,7 +220,7 @@ for (const { module, dict, keys } of PLATFORM_TEXT_CONSUMERS) {
   for (const key of keys) {
     const entry = dict[key]
     if (entry === undefined) continue // 集合比对已报过；这里只比字面值
-    for (const lang of ['zh', 'en'] as const) {
+    for (const lang of ['zh', 'en', 'ja'] as const) {
       if (entry[lang] !== PLATFORM_TEXT[key][lang]) {
         fail(`${module}: ${key}.${lang}: 与 ${PLATFORM_TEXT_SOURCE} 不一致（不得另写副本）${JSON.stringify(entry[lang])} ≠ ${JSON.stringify(PLATFORM_TEXT[key][lang])}`)
       }
@@ -224,4 +234,4 @@ if (failures > 0) {
   console.error(`verify-i18n: ${total} 条目（+ 后端自带 ${backendTotal}），${failures} 处失败`)
   process.exit(1)
 }
-console.log(`✓ verify-i18n: ${total} 条目（+ 后端自带 ${backendTotal}）——语言完整、占位符一致、无死 key、平台文案跨字典一致（${Object.keys(PLATFORM_TEXT).length} 条）`)
+console.log(`✓ verify-i18n: ${total} 条目（+ 后端自带 ${backendTotal}）——语言完整（zh/en/ja）、占位符一致、无死 key、平台文案跨字典一致（${Object.keys(PLATFORM_TEXT).length} 条）`)

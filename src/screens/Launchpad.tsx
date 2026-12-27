@@ -933,7 +933,10 @@ export function Launchpad({
     for (const option of all) {
       if (collapseAcps && option.acp === true && !option.current) continue
       const { noteKey: _loginNote, ...rest } = option
-      const subtitle = kernelSubtitle(rest, key => t(key))
+      // Welcome paints before any kernel probe: never show the transient
+      // "checking" subtitle there; a known version (after a picker probe) is
+      // still shown.
+      const subtitle = rest.reasonKey === 'kernel-probing' ? undefined : kernelSubtitle(rest, key => t(key))
       const name = option.shortLabel
       rowsOut.push({ id: option.id, current: option.current, label: subtitle === undefined ? name : name + ' \u00b7 ' + subtitle })
     }
