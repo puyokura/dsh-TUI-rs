@@ -31,6 +31,7 @@ interface AnsiWasmExports extends WebAssembly.Exports {
   dealloc(ptr: number, size: number): void
   cluster_ansi_line(ptr: number, len: number): number
   diff_ansi_codes(ptr: number, len: number): number
+  slice_ansi(ptr: number, len: number, start: number, end: number, hasEnd: number): number
   result_ptr(): number
 }
 
@@ -99,6 +100,7 @@ function load(): AnsiWasmExports | undefined {
       typeof exports.dealloc !== 'function' ||
       typeof exports.cluster_ansi_line !== 'function' ||
       typeof exports.diff_ansi_codes !== 'function' ||
+      typeof exports.slice_ansi !== 'function' ||
       typeof exports.result_ptr !== 'function' ||
       exports.memory === undefined
     ) {
@@ -213,4 +215,18 @@ export function diffAnsiCodesRust(
   } catch {
     return undefined
   }
+}
+
+export function sliceAnsiRust(str: string, start: number, end?: number): string | undefined {
+  if (hasLoneSurrogate(str)) return undefined
+  if (!Number.isInteger(start) || (end !== undefined && !Number.isInteger(end))) return undefined
+  const exports = load()
+  if (exports === undefined) return undefined
+  const bytes = callBytes(
+    exports,
+    (exp, ptr, len) => exp.slice_ansi(ptr, len, start, end ?? 0, end === undefined ? 0 : 1),
+    encoder.encode(str),
+  )
+  if (bytes === undefined) return undefined
+  return decoder.decode(bytes)
 }

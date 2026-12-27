@@ -7,5 +7,6 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
+dsh-tui-text = { path = "../dsh-tui-text" }
 serde_json = "1"
 unicode-segmentation = "1"

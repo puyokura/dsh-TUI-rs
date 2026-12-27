@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [workspace]
-members = ["crates/dsh-tui-math", "crates/dsh-tui-session", "crates/dsh-tui-markdown", "crates/dsh-tui-width", "crates/dsh-tui-ansi", "crates/dsh-tui-bmp"]
+members = ["crates/dsh-tui-math", "crates/dsh-tui-session", "crates/dsh-tui-markdown", "crates/dsh-tui-text", "crates/dsh-tui-width", "crates/dsh-tui-ansi", "crates/dsh-tui-bmp"]
 default-members = [".", "crates/dsh-tui-math", "crates/dsh-tui-session", "crates/dsh-tui-markdown", "crates/dsh-tui-width"]
 
 [profile.release]

@@ -1,5 +1,6 @@
 use serde_json::{Map, Value};
 use unicode_segmentation::UnicodeSegmentation;
+use dsh_tui_text::string_width_plain;
 
 struct SyncVec(std::cell::UnsafeCell<Vec<u8>>);
 unsafe impl Sync for SyncVec {}
@@ -20,7 +21,7 @@ struct AnsiCode {
 #[derive(Clone, Debug)]
 enum Token {
     Ansi(AnsiCode),
-    Control,
+    Control(String),
     Char(String),
 }
 
@@ -314,7 +315,7 @@ fn tokenize(text: &str) -> Vec<Token> {
                         }));
                         consumed = Some(code);
                     } else if let Some(code) = parse_osc_sequence(text, index) {
-                        tokens.push(Token::Control);
+                        tokens.push(Token::Control(code.clone()));
                         consumed = Some(code);
                     }
                 }
@@ -377,7 +378,7 @@ fn cluster_ansi_line_inner(text: &str) -> (Vec<Run>, Vec<AnsiCode>) {
     for token in tokens {
         match token {
             Token::Ansi(code) => reduce_incremental(&mut active, &code),
-            Token::Control => {}
+            Token::Control(_) => {}
             Token::Char(value) => {
                 let same = current_styles
                     .as_ref()
@@ -406,6 +407,91 @@ fn code_pair_json(code: &AnsiCode) -> Value {
         Value::String(code.code.clone()),
         Value::String(code.end_code.clone()),
     ])
+}
+
+fn is_end_code_pair(code: &AnsiCode) -> bool {
+    code.code == code.end_code
+}
+
+fn filter_start_codes(codes: Vec<AnsiCode>) -> Vec<AnsiCode> {
+    codes
+        .into_iter()
+        .filter(|code| !is_end_code_pair(code))
+        .collect()
+}
+
+fn ansi_codes_to_string(codes: &[AnsiCode]) -> String {
+    let mut seen = std::collections::HashSet::new();
+    let mut result = String::new();
+    for code in codes {
+        if seen.insert(code.code.as_str()) {
+            result.push_str(&code.code);
+        }
+    }
+    result
+}
+
+fn slice_ansi_inner(text: &str, start: i64, end: Option<i64>) -> String {
+    let tokens = tokenize(text);
+    let mut active: Vec<AnsiCode> = Vec::new();
+    let mut position: i64 = 0;
+    let mut result = String::new();
+    let mut include = false;
+
+    for token in tokens {
+        let width = match &token {
+            Token::Ansi(_) | Token::Control(_) => 0,
+            Token::Char(value) => string_width_plain(value) as i64,
+        };
+        if let Some(end) = end {
+            if position >= end {
+                let is_ansi = matches!(token, Token::Ansi(_));
+                if is_ansi || width > 0 || !include {
+                    break;
+                }
+            }
+        }
+        match token {
+            Token::Ansi(code) => {
+                if include {
+                    result.push_str(&code.code);
+                }
+                active.push(code);
+            }
+            Token::Control(code) => {
+                if !include && position >= start {
+                    if start > 0 && width == 0 {
+                        continue;
+                    }
+                    include = true;
+                    active = filter_start_codes(reduce_ansi_codes(&active));
+                    result = ansi_codes_to_string(&active);
+                }
+                if include {
+                    result.push_str(&code);
+                }
+                position += width;
+            }
+            Token::Char(value) => {
+                if !include && position >= start {
+                    if start > 0 && width == 0 {
+                        continue;
+                    }
+                    include = true;
+                    active = filter_start_codes(reduce_ansi_codes(&active));
+                    result = ansi_codes_to_string(&active);
+                }
+                if include {
+                    result.push_str(&value);
+                }
+                position += width;
+            }
+        }
+    }
+
+    let active_start_codes = filter_start_codes(reduce_ansi_codes(&active));
+    result.push_str(&ansi_codes_to_string(&undo_ansi_codes(&active_start_codes)));
+    result
 }
 
 fn styles_json(styles: &[AnsiCode]) -> Value {
@@ -523,6 +609,24 @@ pub extern "C" fn diff_ansi_codes(ptr: *const u8, len: usize) -> i32 {
         Ok(encoded) => finish_bytes(encoded),
         Err(_) => -1,
     }
+}
+
+#[no_mangle]
+pub extern "C" fn slice_ansi(
+    ptr: *const u8,
+    len: usize,
+    start: i32,
+    end: i32,
+    has_end: i32,
+) -> i32 {
+    let Some(bytes) = read_bytes(ptr, len) else {
+        return -1;
+    };
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return -1;
+    };
+    let end = if has_end != 0 { Some(end as i64) } else { None };
+    finish_bytes(slice_ansi_inner(text, start as i64, end).into_bytes())
 }
 
 #[no_mangle]

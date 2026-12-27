@@ -6,6 +6,7 @@ import {
   undoAnsiCodes,
 } from '@alcalzone/ansi-tokenize'
 import { stringWidth } from '../ink/stringWidth.js'
+import { sliceAnsiRust } from '../ink/ansi-rust.js'
 
 // A code is an "end code" if its code equals its endCode (e.g., hyperlink close)
 function isEndCode(code: AnsiCode): boolean {
@@ -32,6 +33,8 @@ export default function sliceAnsi(
   start: number,
   end?: number,
 ): string {
+  const rust = sliceAnsiRust(str, start, end)
+  if (rust !== undefined) return rust
   // Don't pass `end` to tokenize — it counts code units, not display cells,
   // so it drops tokens early for text with zero-width combining marks.
   const tokens = tokenize(str)

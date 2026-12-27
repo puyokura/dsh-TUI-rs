@@ -27,6 +27,7 @@ dependencies = [
 name = "dsh-tui-ansi"
 version = "0.1.0"
 dependencies = [
+ "dsh-tui-text",
  "serde_json",
  "unicode-segmentation",
 ]
@@ -65,8 +66,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsh-tui-text"
+version = "0.1.0"
+dependencies = [
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "dsh-tui-width"
 version = "0.1.0"
+dependencies = [
+ "dsh-tui-text",
+]
 
 [[package]]
 name = "flate2"

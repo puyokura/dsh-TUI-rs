@@ -2,7 +2,7 @@ import emojiRegex from 'emoji-regex'
 import { eastAsianWidth } from 'get-east-asian-width'
 import stripAnsi from 'strip-ansi'
 import { getGraphemeSegmenter } from '../utils/intl.js'
-import { stringWidthSimpleRust } from './stringWidth-rust.js'
+import { stringWidthFullRust, stringWidthSimpleRust } from './stringWidth-rust.js'
 
 const EMOJI_REGEX = emojiRegex()
 const EAW_OPTS = { ambiguousAsWide: false } as const
@@ -139,6 +139,12 @@ function stringWidthJavaScript(str: string): number {
   if (!needsSeg) {
     return width
   }
+
+  // ICU and unicode-segmentation disagree on a virama following a non-Indic
+  // base (e.g. fullwidth Latin + U+094D); keep the Intl.Segmenter path for
+  // those rare mixed clusters.
+  const rustWidthFull = str.includes('\u094d') ? undefined : stringWidthFullRust(str)
+  if (rustWidthFull !== undefined) return rustWidthFull
 
   width = 0
 
