@@ -1,0 +1,216 @@
+/**
+ * Optional Rust/WebAssembly accelerator for ANSI tokenization, style
+ * reduction, grapheme segmentation and ANSI style diffs
+ * (rust/crates/dsh-tui-ansi). Returns undefined when the module is
+ * unavailable, the input has a lone UTF-16 surrogate, or the payload is
+ * malformed, so callers keep the TypeScript implementation.
+ */
+import type { AnsiCode } from '@alcalzone/ansi-tokenize'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export interface RustAnsiCode {
+  readonly code: string
+  readonly endCode: string
+}
+
+export interface RustClusteredRun {
+  readonly styles: readonly RustAnsiCode[]
+  readonly graphemes: readonly string[]
+}
+
+export interface RustClusteredLine {
+  readonly runs: readonly RustClusteredRun[]
+  readonly trailing: readonly RustAnsiCode[]
+}
+
+interface AnsiWasmExports extends WebAssembly.Exports {
+  memory: WebAssembly.Memory
+  alloc(size: number): number
+  dealloc(ptr: number, size: number): void
+  cluster_ansi_line(ptr: number, len: number): number
+  diff_ansi_codes(ptr: number, len: number): number
+  result_ptr(): number
+}
+
+type LoaderState =
+  | { readonly kind: 'unchecked' }
+  | { readonly kind: 'ready'; readonly exports: AnsiWasmExports }
+  | { readonly kind: 'unavailable' }
+
+let state: LoaderState = { kind: 'unchecked' }
+const encoder = new TextEncoder()
+const decoder = new TextDecoder()
+
+function hasLoneSurrogate(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const unit = text.charCodeAt(index)
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = text.charCodeAt(index + 1)
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true
+      index += 1
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      return true
+    }
+  }
+  return false
+}
+
+function findWasm(): string | undefined {
+  if (process.env.DSH_TUI_ANSI_RUST === '0') return undefined
+  const env = process.env.DSH_TUI_ANSI_WASM
+  if (env !== undefined && env !== '' && existsSync(env)) return env
+  const candidates: string[] = []
+  const relative = 'rust/target/wasm32-unknown-unknown/release/dsh_tui_ansi.wasm'
+  candidates.push(join(process.cwd(), relative))
+  try {
+    let dir = dirname(fileURLToPath(import.meta.url))
+    for (let depth = 0; depth < 8; depth += 1) {
+      candidates.push(join(dir, relative))
+      const parent = dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+  } catch {
+    // import.meta.url is unavailable in an unusual loader; cwd candidate remains.
+  }
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  return undefined
+}
+
+function load(): AnsiWasmExports | undefined {
+  if (state.kind !== 'unchecked') {
+    return state.kind === 'ready' ? state.exports : undefined
+  }
+  const path = findWasm()
+  if (path === undefined) {
+    state = { kind: 'unavailable' }
+    return undefined
+  }
+  try {
+    const module = new WebAssembly.Module(readFileSync(path))
+    const instance = new WebAssembly.Instance(module, {})
+    const exports = instance.exports as AnsiWasmExports
+    if (
+      typeof exports.alloc !== 'function' ||
+      typeof exports.dealloc !== 'function' ||
+      typeof exports.cluster_ansi_line !== 'function' ||
+      typeof exports.diff_ansi_codes !== 'function' ||
+      typeof exports.result_ptr !== 'function' ||
+      exports.memory === undefined
+    ) {
+      state = { kind: 'unavailable' }
+      return undefined
+    }
+    state = { kind: 'ready', exports }
+    return exports
+  } catch {
+    state = { kind: 'unavailable' }
+    return undefined
+  }
+}
+
+function callBytes(
+  exports: AnsiWasmExports,
+  invoke: (exports: AnsiWasmExports, ptr: number, len: number) => number,
+  bytes: Uint8Array,
+): Uint8Array | undefined {
+  const ptr = exports.alloc(bytes.byteLength)
+  try {
+    if (bytes.byteLength > 0) new Uint8Array(exports.memory.buffer, ptr, bytes.byteLength).set(bytes)
+    const length = invoke(exports, ptr, bytes.byteLength)
+    if (length < 0) return undefined
+    const pointer = exports.result_ptr()
+    return new Uint8Array(exports.memory.buffer, pointer, length).slice()
+  } finally {
+    exports.dealloc(ptr, bytes.byteLength)
+  }
+}
+
+function parseCodePairs(raw: unknown): RustAnsiCode[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const codes: RustAnsiCode[] = []
+  for (const item of raw) {
+    if (!Array.isArray(item) || item.length !== 2) return undefined
+    const code = item[0]
+    const endCode = item[1]
+    if (typeof code !== 'string' || typeof endCode !== 'string') return undefined
+    codes.push({ code, endCode })
+  }
+  return codes
+}
+
+function parseClustered(raw: unknown): RustClusteredLine | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const record = raw as Record<string, unknown>
+  const rawRuns = record['runs']
+  const trailing = parseCodePairs(record['trailing'])
+  if (!Array.isArray(rawRuns) || trailing === undefined) return undefined
+  const runs: RustClusteredRun[] = []
+  for (const item of rawRuns) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) return undefined
+    const run = item as Record<string, unknown>
+    const styles = parseCodePairs(run['styles'])
+    const rawGraphemes = run['graphemes']
+    if (styles === undefined || !Array.isArray(rawGraphemes)) return undefined
+    const graphemes: string[] = []
+    for (const grapheme of rawGraphemes) {
+      if (typeof grapheme !== 'string') return undefined
+      graphemes.push(grapheme)
+    }
+    runs.push({ styles, graphemes })
+  }
+  return { runs, trailing }
+}
+
+function toAnsiCodes(codes: readonly RustAnsiCode[]): AnsiCode[] {
+  return codes.map(code => ({ type: 'ansi', code: code.code, endCode: code.endCode }))
+}
+
+export function clusterAnsiLineRust(text: string): RustClusteredLine | undefined {
+  if (hasLoneSurrogate(text)) return undefined
+  const exports = load()
+  if (exports === undefined) return undefined
+  const bytes = callBytes(
+    exports,
+    (exp, ptr, len) => exp.cluster_ansi_line(ptr, len),
+    encoder.encode(text),
+  )
+  if (bytes === undefined) return undefined
+  try {
+    return parseClustered(JSON.parse(decoder.decode(bytes)) as unknown)
+  } catch {
+    return undefined
+  }
+}
+
+export function rustAnsiToCodes(codes: readonly RustAnsiCode[]): AnsiCode[] {
+  return toAnsiCodes(codes)
+}
+
+export function diffAnsiCodesRust(
+  from: readonly AnsiCode[],
+  to: readonly AnsiCode[],
+): AnsiCode[] | undefined {
+  const exports = load()
+  if (exports === undefined) return undefined
+  const payload = JSON.stringify({
+    from: from.map(code => [code.code, code.endCode]),
+    to: to.map(code => [code.code, code.endCode]),
+  })
+  const bytes = callBytes(
+    exports,
+    (exp, ptr, len) => exp.diff_ansi_codes(ptr, len),
+    encoder.encode(payload),
+  )
+  if (bytes === undefined) return undefined
+  try {
+    const codes = parseCodePairs(JSON.parse(decoder.decode(bytes)) as unknown)
+    return codes === undefined ? undefined : toAnsiCodes(codes)
+  } catch {
+    return undefined
+  }
+}

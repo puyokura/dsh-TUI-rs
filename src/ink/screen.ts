@@ -3,6 +3,7 @@ import {
   ansiCodesToString,
   diffAnsiCodes,
 } from '@alcalzone/ansi-tokenize'
+import { diffAnsiCodesRust } from './ansi-rust.js'
 import {
   type Point,
   type Rectangle,
@@ -194,7 +195,7 @@ function mixRgb(from: Rgb, to: Rgb, amount: number): Rgb {
  * @returns the codes to emit, undo codes first.
  */
 export function transitionAnsiCodes(from: readonly AnsiCode[], to: readonly AnsiCode[]): AnsiCode[] {
-  const diff = diffAnsiCodes(from, to)
+  const diff = diffAnsiCodesRust(from, to) ?? diffAnsiCodes(from, to)
   if (!diff.some(code => code.code === INTENSITY_END)) return diff
   const emitted = new Set(diff.map(code => code.code))
   for (const code of to) {

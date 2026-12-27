@@ -5,6 +5,7 @@ import {
   styledCharsFromTokens,
   tokenize,
 } from '@alcalzone/ansi-tokenize'
+import { clusterAnsiLineRust, rustAnsiToCodes } from './ansi-rust.js'
 import { logForDebugging } from '../utils/debug.js'
 import { getGraphemeSegmenter } from '../utils/intl.js'
 import sliceAnsi from '../utils/sliceAnsi.js'
@@ -492,7 +493,7 @@ function updateStreamingSlot(
   slot: { current: StreamingLineSlot | null },
   line: string,
   clustered: ClusteredChar[],
-  chars: StyledChar[],
+  trailingStyles: readonly AnsiCode[],
 ): void {
   if (
     line.length <= MAX_CACHEABLE_LINE ||
@@ -513,7 +514,7 @@ function updateStreamingSlot(
   slot.current = {
     line: detachString(line),
     clustered,
-    trailingStyles: chars.length > 0 ? chars[chars.length - 1]!.styles : [],
+    trailingStyles,
   }
 }
 
@@ -540,21 +541,42 @@ function buildClusteredChars(
     // suffix, replaying the line-end SGR state so new characters inherit
     // the correct style. Bidi runs on the suffix alone (line verified RTL-free).
     const suffix = line.slice(prev.line.length)
-    const replay = styledCharsFromTokens(
-      tokenize(ansiCodesToString(prev.trailingStyles) + suffix),
-    )
+    const replayInput = ansiCodesToString(prev.trailingStyles) + suffix
+    const rust = clusterWithRust(replayInput, stylePool)
+    if (rust !== undefined) {
+      const result = prev.clustered.concat(reorderBidi(rust.clustered))
+      updateStreamingSlot(slot, line, result, rust.trailingStyles)
+      return result
+    }
+    const replay = styledCharsFromTokens(tokenize(replayInput))
     const clustered = styledCharsWithGraphemeClustering(replay, stylePool)
     const result = prev.clustered.concat(
       reorderBidi(clustered),
     )
-    updateStreamingSlot(slot, line, result, replay)
+    updateStreamingSlot(
+      slot,
+      line,
+      result,
+      replay.length > 0 ? replay[replay.length - 1]!.styles : [],
+    )
     return result
+  }
+  const rust = clusterWithRust(line, stylePool)
+  if (rust !== undefined) {
+    const clustered = reorderBidi(rust.clustered)
+    updateStreamingSlot(slot, line, clustered, rust.trailingStyles)
+    return clustered
   }
   const chars = styledCharsFromTokens(tokenize(line))
   const clustered = reorderBidi(
     styledCharsWithGraphemeClustering(chars, stylePool),
   )
-  updateStreamingSlot(slot, line, clustered, chars)
+  updateStreamingSlot(
+    slot,
+    line,
+    clustered,
+    chars.length > 0 ? chars[chars.length - 1]!.styles : [],
+  )
   return clustered
 }
 
@@ -1507,6 +1529,16 @@ function flushBuffer(
   stylePool: StylePool,
   out: ClusteredChar[],
 ): void {
+  const { styleId, hyperlink } = resolveRunStyle(styles, stylePool)
+  for (const { segment: grapheme } of getGraphemeSegmenter().segment(buffer)) {
+    pushGrapheme(grapheme, styleId, hyperlink, out)
+  }
+}
+
+function resolveRunStyle(
+  styles: readonly AnsiCode[],
+  stylePool: StylePool,
+): { styleId: number; hyperlink: string | undefined } {
   // Compute styleId + hyperlink ONCE for the whole style run.
   // Every grapheme in this buffer shares the same styles.
   //
@@ -1526,29 +1558,52 @@ function flushBuffer(
     ? filterOutHyperlinkStyles(styles)
     : styles
   const styleId = stylePool.intern(filteredStyles)
+  return { styleId, hyperlink }
+}
 
-  for (const { segment: grapheme } of getGraphemeSegmenter().segment(buffer)) {
-    const width = graphemeGridWidth(grapheme)
-    // Store each occupied cell so a subsequent sparse update clears its old value.
-    if (width > 2) {
-      let cell: ClusteredChar | undefined
-      for (const point of grapheme) {
-        const pointWidth = stringWidth(point)
-        if (pointWidth === 0 && cell !== undefined) cell.value += point
-        else {
-          cell = { value: point, width: pointWidth, styleId, hyperlink }
-          out.push(cell)
-        }
+function pushGrapheme(
+  grapheme: string,
+  styleId: number,
+  hyperlink: string | undefined,
+  out: ClusteredChar[],
+): void {
+  const width = graphemeGridWidth(grapheme)
+  // Store each occupied cell so a subsequent sparse update clears its old value.
+  if (width > 2) {
+    let cell: ClusteredChar | undefined
+    for (const point of grapheme) {
+      const pointWidth = stringWidth(point)
+      if (pointWidth === 0 && cell !== undefined) cell.value += point
+      else {
+        cell = { value: point, width: pointWidth, styleId, hyperlink }
+        out.push(cell)
       }
-      continue
     }
-    out.push({
-      value: grapheme,
-      width,
-      styleId,
-      hyperlink,
-    })
+    return
   }
+  out.push({
+    value: grapheme,
+    width,
+    styleId,
+    hyperlink,
+  })
+}
+
+function clusterWithRust(
+  line: string,
+  stylePool: StylePool,
+): { clustered: ClusteredChar[]; trailingStyles: readonly AnsiCode[] } | undefined {
+  const parsed = clusterAnsiLineRust(line)
+  if (parsed === undefined) return undefined
+  const clustered: ClusteredChar[] = []
+  for (const run of parsed.runs) {
+    const styles = rustAnsiToCodes(run.styles)
+    const { styleId, hyperlink } = resolveRunStyle(styles, stylePool)
+    for (const grapheme of run.graphemes) {
+      pushGrapheme(grapheme, styleId, hyperlink, clustered)
+    }
+  }
+  return { clustered, trailingStyles: rustAnsiToCodes(parsed.trailing) }
 }
 
 /**
