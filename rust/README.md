@@ -177,10 +177,11 @@ dsh-tui-image encode
 - 孤立サロゲートもUTF-16のまま扱い、JSと同じ幅0として計算する
 - 256コード単位以上の文字列だけWASMを使う。短い文字列は呼び出しコストを避けてTSのまま計算する
 - `truncateToWidth`も256コード単位以上かつ結合対象を含まない場合にWASMで切り詰め位置を計算する
-- ABI: `alloc`、`dealloc`、`string_width_simple`、`truncate_to_width_simple`、`code_point_simple_width`
+- `wrapText`のtruncate系モードは、ASCII印字可能文字・かな・CJK漢字・ハングル音節・全角英数記号だけで構成される場合に限り、Rustで切り詰め結果を生成する。それ以外はTS実装へフォールバックする
+- ABI: `alloc`、`dealloc`、`string_width_simple`、`truncate_to_width_simple`、`truncate_plain`、`code_point_simple_width`、`result_ptr`
 - 探索順: 環境変数`DSH_TUI_WIDTH_WASM`、カレントディレクトリ配下の`rust/target/wasm32-unknown-unknown/release/dsh_tui_width.wasm`、モジュールの親ディレクトリ
 - WASMが見つからない場合や`DSH_TUI_WIDTH_RUST=0`の場合はTS実装を使う
-- 折返し本体（`wrap-ansi`とANSIトークン処理）はTSのまま維持する
+- 幅を消費して行を分割する折返し本体（`wrap-ansi`とANSIトークン処理）はTSのまま維持する
 
 ## BMP/DIB→PNG変換
 
@@ -252,6 +253,7 @@ dsh-tui-image encode
 - `node --import tsx/esm scripts/verify-component-wrap-exact-fill.tsx`
 - `node --import tsx/esm scripts/verify-divider-width.tsx`
 - 長い文字列838ケースの`stringWidth`/`graphemeGridWidth`と、切り詰め3000ケースでRustとTSの出力差分0
+- `wrapText`のtruncate系モードは、安全文字種500ケース（10500出力）と全BMP文字混在509ケース（10689出力）でRustとTSの出力差分0
 - `node --import tsx/esm scripts/verify-clipboard.mjs`（Rust経路と`DSH_TUI_BMP_RUST=0`）
 - `pnpm run verify:image-downsample`（Rust経路と`DSH_TUI_BMP_RUST=0`）
 
@@ -284,7 +286,7 @@ LaTeXレンダラーは110件の入力についてRust/WASMとTS実装の出力�
 | 2 | LaTeX数式レンダラー（`src/terminal-utils/latex.ts`） | Rust/WASMで実装済み |
 | 1 | セッション・CodexロールアウトのJSONL解析（`src/dsh-adapter/sessions/digest.ts`、`src/backends/codex/rollout-preview.ts`） | Rust/WASMで実装済み。Claudeのtranscript読み込みとreplayはTS実装 |
 | 4 | Markdown解析・シンタックスハイライト（`src/terminal-utils/markdown.ts`、`syntaxRuns.ts`、`cliHighlight.ts`） | プロンプトXMLタグ除去とANSIラン解析をRust/WASMで実装済み。markedとhighlight.js本体はTS |
-| 6 | テキスト幅計算・折返し（`src/ink/stringWidth.ts`、`wrap-text.ts`） | 長い文字列の表示幅計算と`truncateToWidth`をRust/WASMで実装済み。`wrap-ansi`による折返し本体はTS |
+| 6 | テキスト幅計算・折返し（`src/ink/stringWidth.ts`、`wrap-text.ts`） | 長い文字列の表示幅計算、`truncateToWidth`、`wrapText`のtruncate系モードをRust/WASMで実装済み。`wrap-ansi`による折返し本体はTS |
 | 7 | 残りの画像処理（`src/utils/bmp.ts`など） | BMP/DIB→PNG変換をRust/WASMで実装済み |
 
 ## 残件

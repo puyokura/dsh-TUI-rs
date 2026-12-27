@@ -17,6 +17,8 @@ interface WidthWasmExports extends WebAssembly.Exports {
   dealloc(ptr: number, size: number): void
   string_width_simple(ptr: number, units: number, start: number): number
   truncate_to_width_simple(ptr: number, units: number, maxWidth: number): number
+  truncate_plain(ptr: number, units: number, columns: number, position: number): number
+  result_ptr(): number
   code_point_simple_width(cp: number): number
 }
 
@@ -97,6 +99,34 @@ export function truncateToWidthSimpleRust(str: string, maxWidth: number): number
     new Uint8Array(exports.memory.buffer, ptr, bytes.byteLength).set(bytes)
     const kept = exports.truncate_to_width_simple(ptr, units, maxWidth)
     return kept < 0 ? undefined : kept
+  } catch {
+    return undefined
+  } finally {
+    exports.dealloc(ptr, bytes.byteLength)
+  }
+}
+
+export function truncatePlainRust(
+  text: string,
+  columns: number,
+  position: 'start' | 'middle' | 'end',
+): string | undefined {
+  if (!Number.isInteger(columns) || !Number.isFinite(columns)) return undefined
+  const exports = load()
+  if (exports === undefined || typeof exports.truncate_plain !== 'function') return undefined
+  const units = text.length
+  if (units === 0) return undefined
+  const bytes = Buffer.from(text, 'utf16le')
+  const ptr = exports.alloc(bytes.byteLength)
+  try {
+    new Uint8Array(exports.memory.buffer, ptr, bytes.byteLength).set(bytes)
+    const code = position === 'start' ? 1 : position === 'middle' ? 2 : 0
+    const length = exports.truncate_plain(ptr, units, columns, code)
+    if (length < 0) return undefined
+    if (length === 0) return ''
+    const pointer = exports.result_ptr()
+    const result = new Uint8Array(exports.memory.buffer, pointer, length)
+    return Buffer.from(result).toString('utf16le')
   } catch {
     return undefined
   } finally {

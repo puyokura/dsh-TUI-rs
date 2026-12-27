@@ -2,6 +2,10 @@ mod tables;
 
 use tables::WIDE_RANGES;
 
+struct SyncVec(std::cell::UnsafeCell<Vec<u8>>);
+unsafe impl Sync for SyncVec {}
+static RESULT: SyncVec = SyncVec(std::cell::UnsafeCell::new(Vec::new()));
+
 const HIGH_SURROGATE_START: u32 = 0xd800;
 const HIGH_SURROGATE_END: u32 = 0xdbff;
 const LOW_SURROGATE_START: u32 = 0xdc00;
@@ -208,6 +212,102 @@ pub extern "C" fn truncate_to_width_simple(ptr: *const u8, units: usize, max_wid
         index += step;
     }
     index as i32
+}
+
+fn simple_char_width(cp: u32) -> Option<u32> {
+    // Restrict to standalone grapheme clusters so the per-code-unit slice
+    // model matches ansi-tokenize's grapheme tokens; anything else falls back
+    // to the TS implementation.
+    match cp {
+        0x20..=0x7e => Some(1),
+        0x3041..=0x3096 | 0x30a1..=0x30fa => Some(2),
+        0x4e00..=0x9fff => Some(2),
+        0xac00..=0xd7a3 => Some(2),
+        0xff01..=0xff5e => Some(2),
+        _ => None,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn truncate_plain(ptr: *const u8, units: usize, columns: i32, position: i32) -> i32 {
+    if !(0..=2).contains(&position) {
+        return -1;
+    }
+    let bytes = if units == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr, units * 2) }
+    };
+    let mut chars: Vec<(u32, u32)> = Vec::with_capacity(units);
+    let mut total_width: i64 = 0;
+    let mut index = 0usize;
+    while index < units {
+        let unit = bytes[index * 2] as u32 | ((bytes[index * 2 + 1] as u32) << 8);
+        if (0xd800..=0xdfff).contains(&unit) {
+            return -1;
+        }
+        let Some(width) = simple_char_width(unit) else { return -1 };
+        chars.push((unit, width));
+        total_width += width as i64;
+        index += 1;
+    }
+    let columns_i64 = columns as i64;
+    let slice = |start: i64, end: i64| -> Vec<(u32, u32)> {
+        let mut out = Vec::new();
+        let mut pos: i64 = 0;
+        for &(ch, width) in &chars {
+            if pos >= end {
+                break;
+            }
+            if pos >= start {
+                out.push((ch, width));
+            }
+            pos += width as i64;
+        }
+        out
+    };
+    let width_of = |list: &[(u32, u32)]| -> i64 { list.iter().map(|(_, w)| *w as i64).sum() };
+    let slice_fit = |start: i64, end: i64| -> Vec<(u32, u32)> {
+        let first = slice(start, end);
+        if width_of(&first) > end - start {
+            slice(start, end - 1)
+        } else {
+            first
+        }
+    };
+    let ellipsis: u32 = 0x2026;
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    if columns < 1 {
+        out.clear();
+    } else if columns == 1 {
+        out.push((ellipsis, 1));
+    } else if total_width <= columns_i64 {
+        out = chars;
+    } else if position == 1 {
+        out.push((ellipsis, 1));
+        out.extend(slice_fit(total_width - columns_i64 + 1, total_width));
+    } else if position == 2 {
+        let half = columns_i64 / 2;
+        out.extend(slice_fit(0, half));
+        out.push((ellipsis, 1));
+        out.extend(slice_fit(total_width - (columns_i64 - half) + 1, total_width));
+    } else {
+        out.extend(slice_fit(0, columns_i64 - 1));
+        out.push((ellipsis, 1));
+    }
+    let mut result_bytes: Vec<u8> = Vec::with_capacity(out.len() * 2);
+    for (ch, _) in out {
+        result_bytes.push((ch & 0xff) as u8);
+        result_bytes.push(((ch >> 8) & 0xff) as u8);
+    }
+    let result = unsafe { &mut *RESULT.0.get() };
+    *result = result_bytes;
+    result.len() as i32
+}
+
+#[no_mangle]
+pub extern "C" fn result_ptr() -> *const u8 {
+    unsafe { (*RESULT.0.get()).as_ptr() }
 }
 
 #[no_mangle]
