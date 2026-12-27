@@ -17,7 +17,7 @@
   <a href="https://www.npmjs.com/package/@deepseek-harness-tui/dsh-tui"><img alt="npm downloads" src="https://img.shields.io/npm/dm/@deepseek-harness-tui/dsh-tui?style=flat-square&color=4b6fff&labelColor=263146"></a>
 </p>
 
-<p align="center"><strong>Rust fork:</strong> a fork of <a href="https://github.com/ccch1mneyyy/dsh-TUI">ccch1mneyyy/dsh-TUI</a> with Rust/WASM backend modules and Japanese UI. Rust builds and limits: <a href="rust/README.md">rust/README.md</a>.</p>
+<p align="center"><strong>Rust fork:</strong> a fork of <a href="https://github.com/ccch1mneyyy/dsh-TUI">ccch1mneyyy/dsh-TUI</a> with Rust/WASM backend modules and Japanese UI. Releases: <a href="https://github.com/puyokura/dsh-TUI-rs/releases">puyokura/dsh-TUI-rs</a>. Rust builds and limits: <a href="rust/README.md">rust/README.md</a>.</p>
 
 ```sh
 git clone --recurse-submodules https://github.com/puyokura/dsh-TUI-rs.git
