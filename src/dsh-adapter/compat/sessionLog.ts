@@ -48,6 +48,7 @@
  * @module @deepseek-harness-tui/dsh-tui/compat/sessionLog
  */
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { decodeStorageRecordRust, storageRecordMemberCountRust } from '../sessions/digest-rust.js'
 import { createRequire } from 'node:module'
 import {
   appendFileSync,
@@ -407,6 +408,8 @@ function decodeStorageRecordLocal(value: unknown): SessionEvent[] {
   if (tag !== 'text-chunks' && tag !== 'reasoning-chunks' && tag !== 'tool-call-chunks') {
     return [value as SessionEvent]
   }
+  const rust = decodeStorageRecordRust(value)
+  if (rust !== undefined) return rust as SessionEvent[]
   return expandChunkRow(validateChunkRow(value, tag))
 }
 
@@ -415,6 +418,8 @@ function storageRecordMemberCount(value: unknown): number {
   if (!isRecordValue(value)) return 1
   const tag = value['type']
   if (tag !== 'text-chunks' && tag !== 'reasoning-chunks' && tag !== 'tool-call-chunks') return 1
+  const rust = storageRecordMemberCountRust(value)
+  if (rust !== undefined) return rust
   const row = validateChunkRow(value, tag)
   return (tag === 'tool-call-chunks' ? row.data.args! : row.data.texts!).length
 }

@@ -1,4 +1,5 @@
 mod codex;
+mod storage;
 
 use serde_json::{json, Map, Value};
 
@@ -588,6 +589,30 @@ pub extern "C" fn codex_preview(
     let Ok(text) = read_input(ptr, len) else { return -1 };
     let Ok(session_id) = read_input(session_ptr, session_len) else { return -1 };
     finish(codex::analyze(&text, &session_id))
+}
+
+#[no_mangle]
+pub extern "C" fn decode_storage_record(ptr: *const u8, len: usize) -> i32 {
+    let Ok(text) = read_input(ptr, len) else { return -1 };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return -1;
+    };
+    match storage::decode_record(&value) {
+        Ok(events) => finish(Value::Array(events)),
+        Err(()) => -1,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn storage_record_member_count(ptr: *const u8, len: usize) -> i32 {
+    let Ok(text) = read_input(ptr, len) else { return -1 };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return -1;
+    };
+    match storage::member_count(&value) {
+        Ok(count) => finish(Value::Number((count as u64).into())),
+        Err(()) => -1,
+    }
 }
 
 #[no_mangle]

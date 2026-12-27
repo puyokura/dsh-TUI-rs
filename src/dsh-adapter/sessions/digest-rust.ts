@@ -24,6 +24,8 @@ interface SessionWasmExports extends WebAssembly.Exports {
   preview_entries(ptr: number, len: number, limit: number): number
   walk_frames(ptr: number, len: number, from: number, maxFrames: number): number
   resync_frames(ptr: number, len: number): number
+  decode_storage_record(ptr: number, len: number): number
+  storage_record_member_count(ptr: number, len: number): number
   result_ptr(): number
 }
 
@@ -93,6 +95,40 @@ function load(): SessionWasmExports | undefined {
 
 export function sessionRustAvailable(): boolean {
   return load() !== undefined
+}
+
+export function decodeStorageRecordRust(value: unknown): unknown[] | undefined {
+  const exports = load()
+  if (exports === undefined || typeof exports.decode_storage_record !== 'function') return undefined
+  let text: string
+  try {
+    text = JSON.stringify(value) ?? 'null'
+  } catch {
+    return undefined
+  }
+  try {
+    const raw = callJson(exports, (exp, ptr, len) => exp.decode_storage_record(ptr, len), text)
+    return Array.isArray(raw) ? raw : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function storageRecordMemberCountRust(value: unknown): number | undefined {
+  const exports = load()
+  if (exports === undefined || typeof exports.storage_record_member_count !== 'function') return undefined
+  let text: string
+  try {
+    text = JSON.stringify(value) ?? 'null'
+  } catch {
+    return undefined
+  }
+  try {
+    const raw = callJson(exports, (exp, ptr, len) => exp.storage_record_member_count(ptr, len), text)
+    return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? raw : undefined
+  } catch {
+    return undefined
+  }
 }
 
 function callJson(
