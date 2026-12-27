@@ -32,6 +32,7 @@ interface AnsiWasmExports extends WebAssembly.Exports {
   cluster_ansi_line(ptr: number, len: number): number
   diff_ansi_codes(ptr: number, len: number): number
   slice_ansi(ptr: number, len: number, start: number, end: number, hasEnd: number): number
+  wrap_ansi(ptr: number, len: number, columns: number, hard: number, wordWrap: number, trim: number): number
   result_ptr(): number
 }
 
@@ -101,6 +102,7 @@ function load(): AnsiWasmExports | undefined {
       typeof exports.cluster_ansi_line !== 'function' ||
       typeof exports.diff_ansi_codes !== 'function' ||
       typeof exports.slice_ansi !== 'function' ||
+      typeof exports.wrap_ansi !== 'function' ||
       typeof exports.result_ptr !== 'function' ||
       exports.memory === undefined
     ) {
@@ -226,6 +228,37 @@ export function sliceAnsiRust(str: string, start: number, end?: number): string 
     exports,
     (exp, ptr, len) => exp.slice_ansi(ptr, len, start, end ?? 0, end === undefined ? 0 : 1),
     encoder.encode(str),
+  )
+  if (bytes === undefined) return undefined
+  return decoder.decode(bytes)
+}
+
+export interface WrapAnsiRustOptions {
+  readonly hard?: boolean
+  readonly wordWrap?: boolean
+  readonly trim?: boolean
+}
+
+export function wrapAnsiRust(
+  input: string,
+  columns: number,
+  options?: WrapAnsiRustOptions,
+): string | undefined {
+  if (hasLoneSurrogate(input)) return undefined
+  // npm string-width counts Indic conjunct consonants by summing their
+  // visible codepoints while the renderer's stringWidth uses the first
+  // visible glyph width; keep wrap-ansi for that mixed script case.
+  if (input.includes('\u094d')) return undefined
+  if (!Number.isInteger(columns) || columns <= 0 || columns > 2_147_483_647) return undefined
+  const exports = load()
+  if (exports === undefined) return undefined
+  const hard = options?.hard === true ? 1 : 0
+  const wordWrap = options?.wordWrap === false ? 0 : 1
+  const trim = options?.trim === false ? 0 : 1
+  const bytes = callBytes(
+    exports,
+    (exp, ptr, len) => exp.wrap_ansi(ptr, len, columns, hard, wordWrap, trim),
+    encoder.encode(input),
   )
   if (bytes === undefined) return undefined
   return decoder.decode(bytes)

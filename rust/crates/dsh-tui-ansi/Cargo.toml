@@ -10,3 +10,4 @@ crate-type = ["cdylib"]
 dsh-tui-text = { path = "../dsh-tui-text" }
 serde_json = "1"
 unicode-segmentation = "1"
+unicode-normalization = "0.1"

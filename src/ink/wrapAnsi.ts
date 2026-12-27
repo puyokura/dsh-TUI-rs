@@ -1,4 +1,5 @@
 import wrapAnsiNpm from 'wrap-ansi'
+import { wrapAnsiRust } from './ansi-rust.js'
 
 type WrapAnsiOptions = {
   hard?: boolean
@@ -27,6 +28,14 @@ interface WrapSlot {
 const SLOT_MIN_LENGTH = 2048
 let slot: WrapSlot | null = null
 
+function wrapAnsiImpl(
+  input: string,
+  columns: number,
+  options: WrapAnsiOptions | undefined,
+): string {
+  return wrapAnsiRust(input, columns, options) ?? wrapAnsiNpm(input, columns, options)
+}
+
 function slotOptionsApply(options: WrapAnsiOptions | undefined): boolean {
   return options?.hard === true && (options?.trim ?? false) === false
 }
@@ -41,13 +50,13 @@ function wrapAnsiNpmIncremental(
   if (slottable && slot !== null && slot.columns === columns && input.startsWith(slot.input)) {
     const suffix = input.slice(slot.input.length)
     if (!suffix.includes('\x1b') && !slot.remainder.includes('\x1b')) {
-      const tail = wrapAnsiNpm(slot.remainder + suffix, columns, options).split('\n')
+      const tail = wrapAnsiImpl(slot.remainder + suffix, columns, options).split('\n')
       const rows = [...slot.headRows, ...tail]
       slot = { columns, input, headRows: rows.slice(0, -1), remainder: rows[rows.length - 1] ?? '' }
       return rows.join('\n')
     }
   }
-  const result = wrapAnsiNpm(input, columns, options)
+  const result = wrapAnsiImpl(input, columns, options)
   if (slottable && !input.includes('\x1b')) {
     const rows = result.split('\n')
     slot = { columns, input, headRows: rows.slice(0, -1), remainder: rows[rows.length - 1] ?? '' }

@@ -2,6 +2,8 @@ use serde_json::{Map, Value};
 use unicode_segmentation::UnicodeSegmentation;
 use dsh_tui_text::string_width_plain;
 
+mod wrap;
+
 struct SyncVec(std::cell::UnsafeCell<Vec<u8>>);
 unsafe impl Sync for SyncVec {}
 static RESULT: SyncVec = SyncVec(std::cell::UnsafeCell::new(Vec::new()));
@@ -627,6 +629,28 @@ pub extern "C" fn slice_ansi(
     };
     let end = if has_end != 0 { Some(end as i64) } else { None };
     finish_bytes(slice_ansi_inner(text, start as i64, end).into_bytes())
+}
+
+#[no_mangle]
+pub extern "C" fn wrap_ansi(
+    ptr: *const u8,
+    len: usize,
+    columns: i32,
+    hard: i32,
+    word_wrap: i32,
+    trim: i32,
+) -> i32 {
+    if columns <= 0 {
+        return -1;
+    }
+    let Some(bytes) = read_bytes(ptr, len) else {
+        return -1;
+    };
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return -1;
+    };
+    let result = wrap::wrap_ansi_inner(text, columns as usize, hard != 0, word_wrap != 0, trim != 0);
+    finish_bytes(result.into_bytes())
 }
 
 #[no_mangle]
