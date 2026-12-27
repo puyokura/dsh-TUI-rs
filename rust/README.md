@@ -1,13 +1,13 @@
 # dsh-tui Rustバックエンド
 
-dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU負荷の高いバックエンド処理をRustへ置き換える。現在のRust実装はSixel画像の量子化・透明マスク・Sixelエンコード、LaTeX数式レンダラー、セッション・CodexロールアウトのJSONL解析・パック済み行の検証と展開、Markdown前処理とANSIラン解析、ANSIトークナイズ・グラフェム分割・スタイル差分・ANSI文字列スライス・ANSI付き折返し・ANSIテキスト解析、端末入力トークナイズ・キーシーケンス解析、表示幅計算と切り詰め、テキスト差分計算、Yogaフレックスボックスレイアウト、BMP/DIBからPNGへの変換を担当する。最終更新: 2026-12-28。
+dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU負荷の高いバックエンド処理をRustへ置き換える。現在のRust実装はSixel画像の量子化・透明マスク・Sixelエンコード、LaTeX数式レンダラー、セッション・CodexロールアウトのJSONL解析・パック済み行の検証と展開・イベントフィルタ、Markdown前処理とANSIラン解析、ANSIトークナイズ・グラフェム分割・スタイル差分・ANSI文字列スライス・ANSI付き折返し・ANSIテキスト解析、端末入力トークナイズ・キーシーケンス解析、表示幅計算と切り詰め、テキスト差分計算、Yogaフレックスボックスレイアウト、BMP/DIBからPNGへの変換を担当する。最終更新: 2026-12-28。
 
 ## 現在の状態
 
 | 項目 | 状態 |
 | --- | --- |
 | 描画層 | TypeScript/TSXのReact/Ink実装 |
-| Rust実装 | Sixel画像のパレット量子化・透明マスク・Sixelエンコード（`dsh-tui-image`）、LaTeX数式レンダラー（`dsh-tui-math`）、セッションdigest・Codexロールアウト解析・パック済み行展開（`dsh-tui-session`）、Markdown前処理・ANSIラン解析（`dsh-tui-markdown`）、ANSIトークナイズ・グラフェム分割・スタイル差分・ANSIスライス・ANSI付き折返し・ANSIテキスト解析・端末入力トークナイズ・キーシーケンス解析（`dsh-tui-ansi`）、表示幅計算・切り詰め（`dsh-tui-width`、共通処理は`dsh-tui-text`）、テキスト差分計算（`dsh-tui-diff`）、Yogaフレックスボックスレイアウト（`dsh-tui-yoga`）、BMP/DIB→PNG変換（`dsh-tui-bmp`） |
+| Rust実装 | Sixel画像のパレット量子化・透明マスク・Sixelエンコード（`dsh-tui-image`）、LaTeX数式レンダラー（`dsh-tui-math`）、セッションdigest・Codexロールアウト解析・パック済み行展開・イベントフィルタ（`dsh-tui-session`）、Markdown前処理・ANSIラン解析（`dsh-tui-markdown`）、ANSIトークナイズ・グラフェム分割・スタイル差分・ANSIスライス・ANSI付き折返し・ANSIテキスト解析・端末入力トークナイズ・キーシーケンス解析（`dsh-tui-ansi`）、表示幅計算・切り詰め（`dsh-tui-width`、共通処理は`dsh-tui-text`）、テキスト差分計算（`dsh-tui-diff`）、Yogaフレックスボックスレイアウト（`dsh-tui-yoga`）、BMP/DIB→PNG変換（`dsh-tui-bmp`） |
 | 対象バージョン | dsh-tui `0.23.0`、dsh `0.4.0-rc.1` |
 | ビルド | `cargo build --release --manifest-path rust/Cargo.toml` |
 | 配布 | Rustバイナリはまだnpmパッケージへ同梱していない。未ビルド環境では従来のsharp＋`sixel`経路へ自動フォールバックする |
@@ -20,7 +20,7 @@ dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU�
 | `rust/Cargo.toml` | ワークスペース（`dsh-tui-image`、`crates/dsh-tui-math`、`crates/dsh-tui-session`、`crates/dsh-tui-markdown`、`crates/dsh-tui-text`、`crates/dsh-tui-ansi`、`crates/dsh-tui-width`、`crates/dsh-tui-diff`、`crates/dsh-tui-yoga`、`crates/dsh-tui-bmp`、`vendor/yoga-layout-rs`） |
 | `rust/src/main.rs` | RGBA入力の量子化・透明マスク・Sixelエンコード・バイナリプロトコル |
 | `rust/crates/dsh-tui-math/` | LaTeXパーサー・レイアウト・WebAssemblyエクスポート |
-| `rust/crates/dsh-tui-session/` | セッションログの1フレーム分のJSONL解析、digest用事実抽出、Codexロールアウトのturn/item投影、パック済み行の検証・展開 |
+| `rust/crates/dsh-tui-session/` | セッションログの1フレーム分のJSONL解析、digest用事実抽出、Codexロールアウトのturn/item投影、パック済み行の検証・展開、イベントフィルタと継承prefix skip |
 | `rust/crates/dsh-tui-markdown/` | プロンプトXMLタグ除去、ANSI SGRラン解析、ハイライト結果の行分割 |
 | `rust/crates/dsh-tui-text/` | 文字幅計算・グラフェム分割・切り詰めの共通Rustライブラリ |
 | `rust/crates/dsh-tui-ansi/` | ANSIシーケンスのトークナイズ、スタイル縮約、グラフェム分割、ANSIスタイル差分、ANSIスライス、ANSI付き折返し、ANSIテキストのスタイル・リンク解析、端末入力のストリーミングトークナイズ、キーシーケンス解析 |
@@ -32,7 +32,7 @@ dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU�
 | `src/ink/sixel-codec.ts` | sharpでリサイズ/合成したRGBAをRustへ渡し、量子化結果をキャッシュして、RustでSixel文字列を生成する。バイナリ未検出・失敗時は従来経路 |
 | `src/terminal-utils/latex-rust.ts` | WASMの読み込みと同期呼び出し |
 | `src/terminal-utils/latex.ts` | Rust/WASMが利用可能ならRust実装を呼び、なければTS実装へフォールバック |
-| `src/dsh-adapter/sessions/digest-rust.ts` | セッションWASMの読み込みとフレーム解析・プレビュー抽出の呼び出し |
+| `src/dsh-adapter/sessions/digest-rust.ts` | セッションWASMの読み込みとフレーム解析・プレビュー抽出・イベントフィルタの呼び出し |
 | `src/backends/codex/rollout-rust.ts` | CodexロールアウトWASMの読み込みとturns取得 |
 | `src/terminal-utils/markdown-rust.ts` | MarkdownWASMの読み込みとXMLタグ除去・ANSIラン解析の呼び出し |
 | `src/ink/ansi-rust.ts` | ANSI WASMの読み込みと行クラスタリング・スタイル差分・ANSIスライス・折返しの呼び出し |
@@ -179,7 +179,8 @@ dsh-tui-image encode
 - 追加差分: 追記されたフレーム群から最新タイトル・モデル・ラベルと人間プロンプトの有無を集約する
 - Codexロールアウト: 全JSONLを解析し、セッションメタデータと非対応履歴を検証した上で、legacy/paginatedのturnとitemを投影する。Node側は結果のturnを既存の`replayTurns`へ渡す
 - パック済み行: 旧形式の`text-chunks`、`reasoning-chunks`、`tool-call-chunks`を厳密に検証し、`assistant/chunk`イベント列へ展開する。`storage_record_member_count`は展開前のバジェット判定用メンバー数を返す
-- ABI: `alloc`、`dealloc`、`walk_frames`、`resync_frames`、`analyze_head`、`analyze_tail`、`analyze_suffix`、`analyze_latest`、`analyze_first_prompt`、`preview_entries`、`codex_preview`、`decode_storage_record`、`storage_record_member_count`、`result_ptr`
+- イベントフィルタ: 展開後のイベント列について、`seq`の数値性、`ignorable`、`skipBelowSeq`による継承prefix skip（`session/title`は例外）、`maxEvents`と`maxScanned`の予算をRustで判定し、収集対象のインデックスと走査数を返す。TS側は非パック行を最大1024件まとめて渡し、予算に余裕がある間はパック行も同じバッチに含める
+- ABI: `alloc`、`dealloc`、`walk_frames`、`resync_frames`、`analyze_head`、`analyze_tail`、`analyze_suffix`、`analyze_latest`、`analyze_first_prompt`、`preview_entries`、`codex_preview`、`decode_storage_record`、`storage_record_member_count`、`filter_events`、`result_ptr`
 - フレームの展開やJSONLの不正行は、従来の`decodeFrame`と同じくフレーム単位で失敗として扱う
 - 探索順: 環境変数`DSH_TUI_SESSION_WASM`、カレントディレクトリ配下の`rust/target/wasm32-unknown-unknown/release/dsh_tui_session.wasm`、モジュールの親ディレクトリ
 - WASMが見つからない場合や`DSH_TUI_SESSION_RUST=0`の場合はTS実装を使う
@@ -305,6 +306,9 @@ dsh-tui-image encode
 - `pnpm run verify:math-block-image`
 - `pnpm run verify:math-inline-image`
 - `DSH_TUI_IMAGE_RUST=0 pnpm run verify:terminal-images-sixel`（従来経路の確認）
+- `node scripts/verify-packed-row-budget.mjs`（Rust経路と`DSH_TUI_SESSION_RUST=0`）
+- `node --import tsx/esm scripts/verify-session-tree.tsx`（Rust経路と`DSH_TUI_SESSION_RUST=0`）
+- 55通りの予算・prefix skip・パック行・破損行ケースで、セッションログ読取のRustとTSの出力差分0
 - `node --import tsx/esm scripts/verify-session-model-recovery.ts`
 - `node --import tsx/esm scripts/verify-session-emptiness.ts`
 - `node --import tsx/esm scripts/verify-session-list-metadata.ts`
@@ -366,7 +370,7 @@ LaTeXレンダラーは110件の入力についてRust/WASMとTS実装の出力�
 | --- | --- | --- |
 | 3 | Sixel画像の量子化・透明マスク・Sixelエンコード（`src/ink/sixel-codec.ts`） | Rustバイナリで実装済み |
 | 2 | LaTeX数式レンダラー（`src/terminal-utils/latex.ts`） | Rust/WASMで実装済み |
-| 1 | セッション・CodexロールアウトのJSONL解析（`src/dsh-adapter/sessions/digest.ts`、`src/backends/codex/rollout-preview.ts`） | digest・Codexプレビュー・パック済み行の検証と展開をRust/WASMで実装済み。ファイルI/O・zstd展開・イベントフィルタとClaudeのtranscript読み込み/replayはTS実装 |
+| 1 | セッション・CodexロールアウトのJSONL解析（`src/dsh-adapter/sessions/digest.ts`、`src/backends/codex/rollout-preview.ts`） | digest・Codexプレビュー・パック済み行の検証と展開・イベントフィルタと継承prefix skipをRust/WASMで実装済み。ファイルI/O・zstd展開・Claudeのtranscript読み込み/replayはTS実装 |
 | 4 | Markdown解析・シンタックスハイライト（`src/terminal-utils/markdown.ts`、`syntaxRuns.ts`、`cliHighlight.ts`） | プロンプトXMLタグ除去とANSIラン解析をRust/WASMで実装済み。markedとhighlight.js本体はTS |
 | 5 | 入力キー解析・端末エスケープ解析（`src/ink/parse-keypress.ts`、`src/ink/termio/*`） | 入力トークナイザ、ESC系キーシーケンス解析、`Ansi.tsx`向けANSIテキスト解析をRust/WASMで実装済み。`parseMultipleKeypresses`の状態管理とtermio Parserの全アクションはTS |
 | 6 | テキスト幅計算・折返し（`src/ink/stringWidth.ts`、`wrap-text.ts`） | 全文字列の表示幅計算、`truncateToWidth`、`sliceAnsi`、`wrapAnsi`、`wrapText`のtruncate系モードをRust/WASMで実装済み |

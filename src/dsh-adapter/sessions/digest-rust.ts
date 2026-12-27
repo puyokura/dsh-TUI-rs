@@ -26,6 +26,16 @@ interface SessionWasmExports extends WebAssembly.Exports {
   resync_frames(ptr: number, len: number): number
   decode_storage_record(ptr: number, len: number): number
   storage_record_member_count(ptr: number, len: number): number
+  filter_events(
+    ptr: number,
+    len: number,
+    count: number,
+    scanned: number,
+    collected: number,
+    maxEvents: number,
+    maxScanned: number,
+    skipBelowSeq: number,
+  ): number
   result_ptr(): number
 }
 
@@ -128,6 +138,68 @@ export function storageRecordMemberCountRust(value: unknown): number | undefined
     return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? raw : undefined
   } catch {
     return undefined
+  }
+}
+
+export interface FilterSessionEventsResult {
+  readonly keep: readonly number[]
+  readonly scanned: number
+  readonly complete: boolean
+}
+
+export function filterSessionEventsRust(
+  seqs: readonly number[],
+  flags: readonly number[],
+  scanned: number,
+  collected: number,
+  maxEvents: number,
+  maxScanned: number,
+  skipBelowSeq: number,
+): FilterSessionEventsResult | undefined {
+  const exports = load()
+  if (exports === undefined || typeof exports.filter_events !== 'function') return undefined
+  const count = seqs.length
+  if (count !== flags.length || count === 0) return undefined
+  const seqBytes = count * 8
+  const totalBytes = seqBytes + count
+  const ptr = exports.alloc(totalBytes)
+  try {
+    const view = new DataView(exports.memory.buffer, ptr, totalBytes)
+    for (let index = 0; index < count; index += 1) {
+      view.setFloat64(index * 8, seqs[index]!, true)
+    }
+    const flagBytes = new Uint8Array(exports.memory.buffer, ptr + seqBytes, count)
+    for (let index = 0; index < count; index += 1) {
+      flagBytes[index] = flags[index]! & 0xff
+    }
+    const length = exports.filter_events(
+      ptr,
+      totalBytes,
+      count,
+      scanned,
+      collected,
+      maxEvents,
+      maxScanned,
+      skipBelowSeq,
+    )
+    if (length < 13) return undefined
+    const pointer = exports.result_ptr()
+    const resultView = new DataView(exports.memory.buffer, pointer, length)
+    const nextScanned = resultView.getFloat64(0, true)
+    const keepCount = resultView.getUint32(8, true)
+    const complete = resultView.getUint8(12) !== 0
+    if (!Number.isFinite(nextScanned) || length < 13 + keepCount * 4) return undefined
+    const keep = new Array<number>(keepCount)
+    for (let index = 0; index < keepCount; index += 1) {
+      const kept = resultView.getUint32(13 + index * 4, true)
+      if (kept >= count) return undefined
+      keep[index] = kept
+    }
+    return { keep, scanned: nextScanned, complete }
+  } catch {
+    return undefined
+  } finally {
+    exports.dealloc(ptr, totalBytes)
   }
 }
 

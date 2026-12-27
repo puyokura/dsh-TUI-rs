@@ -220,3 +220,63 @@ pub fn member_count(value: &Value) -> Result<usize, ()> {
     }
     Ok(1)
 }
+
+/// Filter decoded events in order, advancing the scan budget and collecting
+/// indices that survive the ignorable and inherited-prefix checks.
+///
+/// The result is binary: f64 scanned, u32 keep count, u8 complete, then the
+/// kept indices as u32 little-endian values.
+pub fn filter_events(
+    bytes: &[u8],
+    count: usize,
+    mut scanned: f64,
+    mut collected: f64,
+    max_events: f64,
+    max_scanned: f64,
+    skip_below_seq: f64,
+) -> Result<Vec<u8>, ()> {
+    let seq_bytes = count.checked_mul(8).ok_or(())?;
+    let flags_offset = seq_bytes;
+    let total = seq_bytes.checked_add(count).ok_or(())?;
+    if bytes.len() < total {
+        return Err(());
+    }
+    let mut keep: Vec<u32> = Vec::new();
+    let mut complete = true;
+    for index in 0..count {
+        let start = index * 8;
+        let seq = f64::from_le_bytes(
+            bytes
+                .get(start..start + 8)
+                .ok_or(())?
+                .try_into()
+                .map_err(|_| ())?,
+        );
+        let flags = *bytes.get(flags_offset + index).ok_or(())?;
+        scanned += 1.0;
+        if scanned > max_scanned {
+            complete = false;
+            break;
+        }
+        if flags & 4 == 0 || flags & 1 != 0 {
+            continue;
+        }
+        if seq < skip_below_seq && flags & 2 == 0 {
+            continue;
+        }
+        if collected >= max_events {
+            complete = false;
+            break;
+        }
+        keep.push(index as u32);
+        collected += 1.0;
+    }
+    let mut output = Vec::with_capacity(13 + keep.len() * 4);
+    output.extend_from_slice(&scanned.to_le_bytes());
+    output.extend_from_slice(&(keep.len() as u32).to_le_bytes());
+    output.push(u8::from(complete));
+    for index in keep {
+        output.extend_from_slice(&index.to_le_bytes());
+    }
+    Ok(output)
+}

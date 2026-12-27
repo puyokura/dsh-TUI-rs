@@ -206,7 +206,12 @@ fn first_line_type(lines: &[Value]) -> Option<&str> {
 }
 
 fn finish(value: Value) -> i32 {
-    let mut bytes = serde_json::to_vec(&value).unwrap_or_else(|_| b"null".to_vec());
+    let bytes = serde_json::to_vec(&value).unwrap_or_else(|_| b"null".to_vec());
+    finish_bytes(bytes)
+}
+
+fn finish_bytes(bytes: Vec<u8>) -> i32 {
+    let mut bytes = bytes;
     let result = unsafe { &mut *RESULT.0.get() };
     *result = std::mem::take(&mut bytes);
     result.len() as i32
@@ -611,6 +616,36 @@ pub extern "C" fn storage_record_member_count(ptr: *const u8, len: usize) -> i32
     };
     match storage::member_count(&value) {
         Ok(count) => finish(Value::Number((count as u64).into())),
+        Err(()) => -1,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn filter_events(
+    ptr: *const u8,
+    len: usize,
+    count: usize,
+    scanned: f64,
+    collected: f64,
+    max_events: f64,
+    max_scanned: f64,
+    skip_below_seq: f64,
+) -> i32 {
+    let bytes = if len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr, len) }
+    };
+    match storage::filter_events(
+        bytes,
+        count,
+        scanned,
+        collected,
+        max_events,
+        max_scanned,
+        skip_below_seq,
+    ) {
+        Ok(bytes) => finish_bytes(bytes),
         Err(()) => -1,
     }
 }

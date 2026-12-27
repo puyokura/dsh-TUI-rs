@@ -48,7 +48,7 @@
  * @module @deepseek-harness-tui/dsh-tui/compat/sessionLog
  */
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { decodeStorageRecordRust, storageRecordMemberCountRust } from '../sessions/digest-rust.js'
+import { decodeStorageRecordRust, filterSessionEventsRust, storageRecordMemberCountRust } from '../sessions/digest-rust.js'
 import { createRequire } from 'node:module'
 import {
   appendFileSync,
@@ -422,6 +422,63 @@ function storageRecordMemberCount(value: unknown): number {
   if (rust !== undefined) return rust
   const row = validateChunkRow(value, tag)
   return (tag === 'tool-call-chunks' ? row.data.args! : row.data.texts!).length
+}
+
+/**
+ * Event filtering and inherited-prefix skipping are batched into the Rust
+ * filter: records accumulate up to FILTER_BATCH_SIZE events while both budgets
+ * have headroom. A packed row is settled before its pre-decode check when that
+ * check would truncate. Only the fields the filter reads cross the WASM
+ * boundary; the event bodies stay in JS and are selected by index.
+ */
+interface PendingFilterBatch {
+  readonly events: SessionEvent[]
+  readonly seqs: number[]
+  readonly flags: number[]
+}
+
+interface FilterBatchResult {
+  readonly keep: readonly number[]
+  readonly scanned: number
+  readonly complete: boolean
+}
+
+const FILTER_BATCH_SIZE = 1024
+const FLAG_IGNORABLE = 1
+const FLAG_TITLE = 2
+const FLAG_NUMBER_SEQ = 4
+
+/** Encode the fields the event filter needs without serializing the event body. */
+function filterDescriptor(event: SessionEvent): { seq: number; flags: number } {
+  const envelope = event as Record<string, unknown>
+  const seq = envelope['seq']
+  const hasNumberSeq = typeof seq === 'number'
+  let flags = hasNumberSeq ? FLAG_NUMBER_SEQ : 0
+  if (envelope['ignorable'] === true) flags |= FLAG_IGNORABLE
+  if (envelope['type'] === 'session/title') flags |= FLAG_TITLE
+  return { seq: hasNumberSeq ? seq : Number.NaN, flags }
+}
+
+function filterEventsFallback(
+  batch: PendingFilterBatch,
+  scanned: number,
+  collected: number,
+  maxEvents: number,
+  maxScanned: number,
+  skipBelowSeq: number,
+): FilterBatchResult {
+  const keep: number[] = []
+  for (let index = 0; index < batch.events.length; index += 1) {
+    scanned += 1
+    if (scanned > maxScanned) return { keep, scanned, complete: false }
+    const flags = batch.flags[index]!
+    if ((flags & FLAG_NUMBER_SEQ) === 0 || (flags & FLAG_IGNORABLE) !== 0) continue
+    if (batch.seqs[index]! < skipBelowSeq && (flags & FLAG_TITLE) === 0) continue
+    if (collected >= maxEvents) return { keep, scanned, complete: false }
+    keep.push(index)
+    collected += 1
+  }
+  return { keep, scanned, complete: true }
 }
 
 /** I/O slice for streamed log reads. */
@@ -817,42 +874,97 @@ function readEvents(
   let scanned = 0
   let formatVersion: number | undefined
   const events: SessionEvent[] = []
+  let pending: PendingFilterBatch = { events: [], seqs: [], flags: [] }
+  const pendingShouldFlush = (): boolean => {
+    if (pending.events.length === 0) return false
+    if (pending.events.length >= FILTER_BATCH_SIZE) return true
+    if (scanned + pending.events.length >= maxScanned) return true
+    return events.length + pending.events.length >= maxEvents
+  }
+  const flushPending = (): boolean => {
+    if (pending.events.length === 0) return true
+    const rust = filterSessionEventsRust(
+      pending.seqs,
+      pending.flags,
+      scanned,
+      events.length,
+      maxEvents,
+      maxScanned,
+      skipBelowSeq,
+    )
+    const filtered = rust ?? filterEventsFallback(
+      pending,
+      scanned,
+      events.length,
+      maxEvents,
+      maxScanned,
+      skipBelowSeq,
+    )
+    for (const index of filtered.keep) events.push(pending.events[index]!)
+    scanned = filtered.scanned
+    pending = { events: [], seqs: [], flags: [] }
+    return filtered.complete
+  }
   const result = (complete: boolean, failed?: true): SessionLogRead => ({ events, complete, scanned, formatVersion, ...(failed ? { failed } : {}) })
   try {
     for (const record of logRecords(fd, file.compressed)) {
-      if (scanned === 0 && isRecordValue(record) && record['type'] === 'session' && Number.isSafeInteger(record['version'])) {
+      if (scanned === 0 && pending.events.length === 0 && isRecordValue(record) && record['type'] === 'session' && Number.isSafeInteger(record['version'])) {
         formatVersion = record['version'] as number
+      }
+      const recordTag = isRecordValue(record) ? record['type'] : undefined
+      const packed = recordTag === 'text-chunks' || recordTag === 'reasoning-chunks' || recordTag === 'tool-call-chunks'
+      if (pendingShouldFlush()) {
+        if (!flushPending()) return result(false)
+      }
+      // A packed row can be large, so settle batched events first when its
+      // pre-decode budget check would reject it. Otherwise it joins the batch:
+      // every pending event is guaranteed to be processed without stopping
+      // because pendingShouldFlush kept both budgets below their limits.
+      let memberCount: number | undefined
+      const recordMemberCount = (): number => {
+        if (memberCount === undefined) {
+          try {
+            memberCount = storageRecordMemberCount(record)
+          } catch (error) {
+            flushPending()
+            throw error
+          }
+        }
+        return memberCount
+      }
+      if (
+        packed
+        && pending.events.length > 0
+        && recordMemberCount() > maxScanned - (scanned + pending.events.length)
+      ) {
+        if (!flushPending()) return result(false)
       }
       // JSON/frame parsing and validation are physical-row work. Bound the
       // additional logical event allocation BEFORE either decoder expands it.
-      if (storageRecordMemberCount(record) > maxScanned - scanned) {
+      // The scan budget also bounds I/O, decompression and JSON.parse: skipped
+      // ignorable rows still cost maxScanned, while inherited-prefix rows
+      // cost only the scan budget and not the event budget. `session/title`
+      // rows below the prefix cutoff are always collected for branch labels.
+      if (recordMemberCount() > maxScanned - scanned) {
         scanned = maxScanned
         return result(false)
       }
-      for (const event of decodeStorageRecord(record)) {
-        // The SCAN budget bounds the real cost drivers — I/O, decompression,
-        // JSON.parse — which are paid for EVERY envelope, collected or not.
-        // Without it, a log carrying hundreds of thousands of skipped rows
-        // (ignorable-marked activity frames) forces a full parse just
-        // to collect a handful of events, blocking the TUI on panel open.
-        scanned += 1
-        if (scanned > maxScanned) return result(false)
-        const envelope = event as Record<string, unknown>
-        if (typeof envelope['seq'] !== 'number' || envelope['ignorable'] === true) continue
-        // Inherited-prefix skip (session-tree dedup): seqs an ancestor
-        // already shows are not collected. They still cost the scan budget
-        // (their bytes were read and parsed), but NOT the event budget — a
-        // fork of a huge parent is charged only for its OWN events, so two
-        // small forks of a 70k-event parent both stay visible. Titles still
-        // collect below the cutoff: branch-head labels need them and they
-        // never extract into entries.
-        if ((envelope['seq'] as number) < skipBelowSeq && envelope['type'] !== 'session/title') continue
-        // Budget check BEFORE the push: an exact-fit log reports complete,
-        // and only a surviving (maxEvents+1)-th event marks truncation.
-        if (events.length >= maxEvents) return result(false)
-        events.push(event)
+      try {
+        for (const event of decodeStorageRecord(record)) {
+          const descriptor = filterDescriptor(event)
+          pending.events.push(event)
+          pending.seqs.push(descriptor.seq)
+          pending.flags.push(descriptor.flags)
+        }
+      } catch (error) {
+        flushPending()
+        throw error
+      }
+      if (pendingShouldFlush()) {
+        if (!flushPending()) return result(false)
       }
     }
+    if (!flushPending()) return result(false)
     return result(true)
   } catch {
     // An EXISTING but undecodable log (corruption, over-cap frame, decode
