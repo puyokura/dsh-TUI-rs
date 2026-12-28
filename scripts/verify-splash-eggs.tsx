@@ -15,6 +15,8 @@
  */
 // 终端能力必须在 supports-hyperlinks 之前钉死——它在模块初始化时读一次 env。
 process.env.FORCE_HYPERLINK = '1'
+// 断言文案固定为中文，避免宿主 LANG=ja_JP.UTF-8 时默认语言改变导致误报。
+process.env.DSH_TUI_LANG = 'zh'
 
 const [
   React,
