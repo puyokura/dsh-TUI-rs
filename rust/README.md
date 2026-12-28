@@ -389,9 +389,11 @@ LaTeXレンダラーは110件の入力についてRust/WASMとTS実装の出力�
 | 5 | キー入力の状態管理（`parse-keypress.ts`の`parseMultipleKeypresses`） | TS | 高。win32入力、paste、マウス保持、端末応答保持の状態機械とタイマーを持つ | プロファイルでボトルネックを確認するまで着手しない |
 | 6 | キー入力の非ESC高速経路（`parse-keypress.ts`） | TS | 低。ESCを含まない単一文字入力をWASM呼び出しなしで処理する意図的な経路 | TSのまま維持する |
 | 7 | termio Parserの全アクション（`termio/parser.ts`、`Ansi.tsx`のフォールバック） | TS | 中。Rustの`parseAnsiTextRust`が使えない場合の経路で、SGR・OSC・制御文字の意味解釈を担う | RustのANSI解析が常に使える環境ではフォールバックとして維持する |
-| 8 | `wrapAnsi`のストリーミング用スロット（`wrapAnsi.ts`） | TS | 低。状態は小さいが、WASM境界を増やすと逆に遅くなる可能性がある | #2の完全Rust化を行う場合の候補にする |
+| 8 | `wrapAnsi`のストリーミング用スロット（`wrapAnsi.ts`） | TS | 低。状態は小さいが、移植すると入力全体を毎回WASMへ渡す必要があり、末尾だけ再折返しする利点がなくなる | TSのまま維持する |
 | 9 | 文字列幅・折返しのフォールバック（`stringWidth.ts`、`wrap-text.ts`、`wrapAnsi.ts`） | TS | 低。`Intl.Segmenter`、孤立サロゲート、U+094D、特殊文字種の境界ケースを担当する | TSフォールバックとして維持する |
 | 10 | Rust成果物の配布（WASMとSixelバイナリ） | リポジトリ内ビルドのみ | 高。未同梱のため、配布パッケージではTSフォールバックになる | WASMのビルド・同梱・読み込み経路・ライセンス確認を先に実施する |
+
+低リスク候補のうち、非ESCキー入力の高速経路、`wrapAnsi`のストリーミング用スロット、文字列幅・折返しのフォールバックはTSのまま維持する。次に優先する移植作業はRust成果物の配布対応とする。
 
 ## 残件
 
