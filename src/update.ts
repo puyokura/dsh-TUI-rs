@@ -45,7 +45,7 @@ export { detachHandoffStdin }
 
 const PACKAGE_NAME = '@deepseek-harness-tui/dsh-tui'
 const DEFAULT_REGISTRY = 'https://registry.npmjs.org'
-const GITHUB_REPO = 'ccch1mneyyy/dsh-TUI'
+const GITHUB_REPO = 'puyokura/dsh-TUI-rs'
 const UPDATE_CHECK_TIMEOUT_MS = 4000
 const STANDALONE_DOWNLOAD_TIMEOUT_MS = 300000
 /**
@@ -159,7 +159,7 @@ export interface TuiUpdateInfo {
 
 /** What a fresh registry lookup says about this install. */
 export type TuiUpdateTarget =
-  | { kind: 'update'; current: string; latest: string; authoritative?: string; isStandalone?: boolean; downloadUrl?: string; checksumUrl?: string }
+  | { kind: 'update'; current: string; latest: string; authoritative?: string; isStandalone?: boolean; downloadUrl?: string; checksumUrl?: string; tarballUrl?: string }
   | { kind: 'latest'; current: string; isStandalone?: boolean }
   | { kind: 'unknown'; isStandalone?: boolean }
 
@@ -186,6 +186,24 @@ export function installedTuiVersion(): string | undefined {
     // Unreadable manifest.
   }
   return undefined
+}
+
+/** Repository URL recorded by the installed package, when readable. */
+export function installedTuiRepository(): string | undefined {
+  const root = findPackageRoot(import.meta.url)
+  if (root === undefined) return undefined
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+    if (!isRecord(parsed) || !isRecord(parsed.repository)) return undefined
+    return typeof parsed.repository.url === 'string' ? parsed.repository.url : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Whether this install is the Rust fork rather than upstream. */
+function isForkInstall(): boolean {
+  return installedTuiRepository()?.includes(GITHUB_REPO) === true
 }
 
 /**
@@ -232,8 +250,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-/** Fetch `latest` from a registry; undefined on any failure. */
-async function fetchLatestVersion(registryBase: string, signal?: AbortSignal): Promise<string | undefined> {
+/** Fetch `latest` metadata from a registry; undefined on any failure. */
+async function fetchLatestPackage(
+  registryBase: string,
+  signal?: AbortSignal,
+): Promise<{ version: string; repository?: string } | undefined> {
   if (signal?.aborted) return undefined
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), UPDATE_CHECK_TIMEOUT_MS)
@@ -247,12 +268,23 @@ async function fetchLatestVersion(registryBase: string, signal?: AbortSignal): P
     const latest = isRecord(payload) && typeof payload.version === 'string'
       ? valid(payload.version)
       : null
-    return latest ?? undefined
+    if (latest === null) return undefined
+    const repository = isRecord(payload)
+      && isRecord(payload.repository)
+      && typeof payload.repository.url === 'string'
+      ? payload.repository.url
+      : undefined
+    return repository === undefined ? { version: latest } : { version: latest, repository }
   } catch {
     return undefined
   } finally {
     clearTimeout(timeout)
   }
+}
+
+/** Fetch `latest` from a registry; undefined on any failure. */
+async function fetchLatestVersion(registryBase: string, signal?: AbortSignal): Promise<string | undefined> {
+  return (await fetchLatestPackage(registryBase, signal))?.version
 }
 
 /**
@@ -395,6 +427,48 @@ export async function fetchGithubLatestRelease(options: GithubReleaseQuery = {})
       downloadUrl = `https://github.com/${GITHUB_REPO}/releases/download/v${version}/${assetName}`
     }
     return checksumUrl === undefined ? { version, downloadUrl } : { version, downloadUrl, checksumUrl }
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+/**
+ * Fetch the latest fork release and its npm package tarball asset.
+ *
+ * The fork is distributed as `dsh-tui-<version>.tgz` on GitHub Releases
+ * instead of the upstream npm package, so profile updates must install that
+ * asset directly.
+ */
+export async function fetchForkLatestRelease(options: GithubReleaseQuery = {}): Promise<{ version: string; tarballUrl: string } | undefined> {
+  if (options.signal?.aborted) return undefined
+  const doFetch = options.fetchImpl ?? fetch
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), UPDATE_CHECK_TIMEOUT_MS)
+  try {
+    const response = await doFetch(`${options.apiBaseUrl ?? 'https://api.github.com'}/repos/${GITHUB_REPO}/releases/latest`, {
+      headers: { accept: 'application/vnd.github.v3+json', 'user-agent': 'dsh-tui-updater' },
+      signal: options.signal === undefined ? controller.signal : AbortSignal.any([controller.signal, options.signal]),
+    })
+    if (!response.ok) return undefined
+    const payload: unknown = await response.json()
+    if (!isRecord(payload) || typeof payload.tag_name !== 'string') return undefined
+    const version = valid(payload.tag_name.replace(/^v/, ''))
+    if (version === null) return undefined
+    const expected = `dsh-tui-${version}.tgz`
+    let tarballUrl: string | undefined
+    if (Array.isArray(payload.assets)) {
+      const asset = (payload.assets as unknown[]).find((candidate: unknown) => {
+        if (!isRecord(candidate) || typeof candidate.name !== 'string' || typeof candidate.browser_download_url !== 'string') return false
+        return candidate.name === expected
+      }) as Record<string, unknown> | undefined
+      if (asset !== undefined && typeof asset.browser_download_url === 'string') tarballUrl = asset.browser_download_url
+    }
+    return {
+      version,
+      tarballUrl: tarballUrl ?? `https://github.com/${GITHUB_REPO}/releases/download/v${version}/${expected}`,
+    }
   } catch {
     return undefined
   } finally {
@@ -871,13 +945,35 @@ export async function resolveTuiUpdateTarget(signal?: AbortSignal): Promise<TuiU
       : { kind: 'update', current: currentVersion, latest, isStandalone: true, downloadUrl, checksumUrl }
   }
 
+  const fork = isForkInstall()
+  if (fork) {
+    const forkRelease = await fetchForkLatestRelease({ signal })
+    if (signal?.aborted) return { kind: 'unknown' }
+    if (forkRelease !== undefined) {
+      if (!gt(forkRelease.version, currentVersion)) return { kind: 'latest', current: currentVersion }
+      return {
+        kind: 'update',
+        current: currentVersion,
+        latest: forkRelease.version,
+        tarballUrl: forkRelease.tarballUrl,
+      }
+    }
+  }
+
   const registryBase = resolveRegistryBase()
-  const [latest, official] = await Promise.all([
-    fetchLatestVersion(registryBase, signal),
-    registryBase === DEFAULT_REGISTRY ? undefined : fetchLatestVersion(DEFAULT_REGISTRY, signal),
+  const [latestPackage, officialPackage] = await Promise.all([
+    fetchLatestPackage(registryBase, signal),
+    registryBase === DEFAULT_REGISTRY ? undefined : fetchLatestPackage(DEFAULT_REGISTRY, signal),
   ])
-  if (latest === undefined) return { kind: 'unknown' }
+  if (latestPackage === undefined) return { kind: 'unknown' }
+  // The upstream registry package has the same name; never replace this fork
+  // with an upstream release when the fork release lookup failed.
+  if (fork && latestPackage.repository !== undefined && !latestPackage.repository.includes(GITHUB_REPO)) {
+    return { kind: 'latest', current: currentVersion }
+  }
+  const latest = latestPackage.version
   if (!gt(latest, currentVersion)) return { kind: 'latest', current: currentVersion }
+  const official = officialPackage?.version
   const authoritative = official !== undefined && gt(official, latest) ? official : undefined
   return { kind: 'update', current: currentVersion, latest, ...(authoritative === undefined ? {} : { authoritative }) }
 }
@@ -986,7 +1082,8 @@ function runProcess(
 }
 
 /** Build the profile-manager command, preferring a preflight-pinned version. */
-export function tuiUpdatePluginArgs(profile: string, targetVersion?: string): string[] {
+export function tuiUpdatePluginArgs(profile: string, targetVersion?: string, tarballUrl?: string): string[] {
+  if (tarballUrl !== undefined) return ['plugin', '--profile', profile, 'add', tarballUrl]
   return targetVersion === undefined
     ? ['plugin', '--profile', profile, 'update', '--latest', PACKAGE_NAME]
     : ['plugin', '--profile', profile, 'update', `${PACKAGE_NAME}@${targetVersion}`]
@@ -2233,8 +2330,9 @@ function launcherManualCommand(
   version: string,
   specs?: readonly string[],
   pnpmHome?: string,
+  tarballUrl?: string,
 ): string {
-  if (layout === 'npm') return `npm install -g --legacy-peer-deps ${PACKAGE_NAME}@${version}`
+  if (layout === 'npm') return `npm install -g --legacy-peer-deps ${tarballUrl ?? `${PACKAGE_NAME}@${version}`}`
   // Only a proven launcher-only group has a safe one-shot repair command.
   // Rebuilding a larger group with launcher-specific peer suppression can
   // break its other CLIs even when their direct versions stay unchanged.
@@ -2247,7 +2345,7 @@ function launcherManualCommand(
     : { ...PNPM_RELEASE_AGE_ENV, PNPM_HOME: pnpmHome }
   return specs !== undefined
     ? `${shellEnvPrefix(env)}${add} ${specs.join(',')}`
-    : `pnpm list -g --depth 0\n  Inspect the install group before aligning ${PACKAGE_NAME}@${version}. Preserve every member and its installed peers; use a separate global prefix if reinstalling the launcher alone.`
+    : `pnpm list -g --depth 0\n  Inspect the install group before aligning ${tarballUrl ?? `${PACKAGE_NAME}@${version}`}. Preserve every member and its installed peers; use a separate global prefix if reinstalling the launcher alone.`
 }
 
 /**
@@ -2301,7 +2399,7 @@ function isRegistryVersionSpec(spec: unknown): spec is string {
  * Multi-member or unprovable groups stay untouched instead of reconstructing
  * a dependency closure from their direct package versions.
  */
-function pnpmGroupSpecs(target: GlobalLauncherTarget, version: string): string[] | undefined {
+function pnpmGroupSpecs(target: GlobalLauncherTarget, version: string, tarballUrl?: string): string[] | undefined {
   const groupRoot = pnpmGlobalGroupRoot(target.binPath)
     ?? (target.packageDir === undefined ? undefined : pnpmGlobalGroupRoot(target.packageDir))
     ?? (target.pnpmHome === undefined || target.packageDir === undefined
@@ -2315,8 +2413,8 @@ function pnpmGroupSpecs(target: GlobalLauncherTarget, version: string): string[]
     if (names.length !== 1 || names[0] !== PACKAGE_NAME) return undefined
     // A local, alias, Git or tarball source is not a registry install we may
     // replace by name, even when it is the group's only direct dependency.
-    if (!isRegistryVersionSpec(parsed.dependencies[PACKAGE_NAME])) return undefined
-    return [`${PACKAGE_NAME}@${version}`]
+    if (tarballUrl === undefined && !isRegistryVersionSpec(parsed.dependencies[PACKAGE_NAME])) return undefined
+    return [tarballUrl ?? `${PACKAGE_NAME}@${version}`]
   } catch {
     return undefined
   }
@@ -2342,7 +2440,7 @@ function pnpmGroupSpecs(target: GlobalLauncherTarget, version: string): string[]
  */
 export async function alignGlobalLauncher(
   ownVersion: string | undefined = installedTuiVersion(),
-  options: { env?: NodeJS.ProcessEnv; signal?: AbortSignal } = {},
+  options: { env?: NodeJS.ProcessEnv; signal?: AbortSignal; tarballUrl?: string } = {},
 ): Promise<LauncherAlignOutcome> {
   const env = options.env ?? process.env
   if (env[UPDATE_LAUNCHER_ENV] === '0') return { kind: 'none', reason: 'disabled' }
@@ -2385,8 +2483,8 @@ export async function alignGlobalLauncher(
     // The launcher-specific peer flags are safe only for a proven singleton
     // group. Leave every multi-member or unprovable group untouched rather
     // than silently removing a sibling CLI or one of its required peers.
-    const specs = pnpmGroupSpecs(target, targetVersion)
-    const command = launcherManualCommand('pnpm', targetVersion, specs, target.pnpmHome)
+    const specs = pnpmGroupSpecs(target, targetVersion, options.tarballUrl)
+    const command = launcherManualCommand('pnpm', targetVersion, specs, target.pnpmHome, options.tarballUrl)
     if (specs === undefined) return { kind: 'failed', reason: 'unresolved', version: targetVersion, command }
     let cancelled = false
     let cleanupUnconfirmed = false
@@ -2415,7 +2513,7 @@ export async function alignGlobalLauncher(
     if (code !== 0) return { kind: 'failed', reason: 'install', version: targetVersion, command }
     return { kind: 'installed', reason: 'install', version: targetVersion }
   }
-  const command = launcherManualCommand('npm', targetVersion)
+  const command = launcherManualCommand('npm', targetVersion, undefined, undefined, options.tarballUrl)
   if (target.packageDir === undefined) return { kind: 'failed', reason: 'unresolved', command }
   return migrateGlobalLauncher(target.packageDir)
     ? { kind: 'copied', reason: 'copy', version: targetVersion }
@@ -2738,10 +2836,12 @@ async function readTargetHostRange(
   targetVersion: string,
   installedTui: string | undefined,
   signal?: AbortSignal,
+  allowRegistry = true,
 ): Promise<string | undefined> {
   if (installedTui !== undefined && targetVersion === installedTui) {
     return readPeerRange(installedTuiPackageDir(), UPSTREAM_HOST_PEER_PACKAGE)
   }
+  if (!allowRegistry) return undefined
   return fetchPackagePeerRange(registryBase, PACKAGE_NAME, targetVersion, UPSTREAM_HOST_PEER_PACKAGE, signal)
 }
 
@@ -2821,6 +2921,7 @@ export async function resolveHostPackageDir(input: {
 function planLauncherStep(input: {
   readonly env: NodeJS.ProcessEnv
   readonly targetVersion: string
+  readonly tarballUrl?: string
 }): LauncherStep {
   const env = input.env
   if (env[UPDATE_LAUNCHER_ENV] === '0') return { kind: 'none', reason: 'disabled' }
@@ -2860,7 +2961,7 @@ function planLauncherStep(input: {
     // Match the execution path: `pnpm add -g <one package>` replaces the whole
     // isolated group, so the plan may only promise an install when every
     // member can be named (issue #1844 review R2).
-    const specs = pnpmGroupSpecs(target, input.targetVersion)
+    const specs = pnpmGroupSpecs(target, input.targetVersion, input.tarballUrl)
     if (specs === undefined) return { kind: 'none', reason: 'unresolved', from: target.version }
     return {
       kind: 'install',
@@ -2951,7 +3052,13 @@ export async function resolveUpdatePlan(input: {
   const install = hostPackageDir === undefined ? undefined : detectHostInstall(hostPackageDir, env)
   const currentHost = input.installedHost ?? install?.version
   const [hostRange, published] = await Promise.all([
-    readTargetHostRange(registryBase, targetVersion, installedTuiVersion(), input.signal),
+    readTargetHostRange(
+      registryBase,
+      targetVersion,
+      installedTuiVersion(),
+      input.signal,
+      !(tui.kind === 'update' && tui.tarballUrl !== undefined),
+    ),
     fetchPackageVersions(registryBase, UPSTREAM_HOST_PACKAGE, input.signal),
   ])
   const allowed = parseHostLineRange(hostRange)
@@ -2982,7 +3089,11 @@ export async function resolveUpdatePlan(input: {
   return {
     tui,
     host,
-    launcher: planLauncherStep({ env, targetVersion }),
+    launcher: planLauncherStep({
+      env,
+      targetVersion,
+      ...(tui.kind === 'update' && tui.tarballUrl !== undefined ? { tarballUrl: tui.tarballUrl } : {}),
+    }),
     compatible,
     hostRange,
     currentHost,
@@ -3809,6 +3920,7 @@ async function installProfileTui(
   signal: AbortSignal | undefined,
   updatedFrom: string,
   hostPackageDir: string | undefined,
+  tarballUrl?: string,
 ): Promise<TuiInstallResult> {
   // Run the installer with the SAME host the plan advances. The `dsh` on PATH
   // can be a different install (a direct absolute boot, issue #2029 review):
@@ -3820,7 +3932,7 @@ async function installProfileTui(
   const dshFile = hostEntry === undefined ? (process.platform === 'win32' ? 'dsh.cmd' : 'dsh') : process.execPath
   const dshShell = hostEntry === undefined
   const dshArgs = (args: readonly string[]): string[] => hostEntry === undefined ? [...args] : [hostEntry, ...args]
-  const updateArgs = tuiUpdatePluginArgs(profile, targetVersion)
+  const updateArgs = tuiUpdatePluginArgs(profile, targetVersion, tarballUrl)
   // pnpm ≥11 hard-fails installs whose dependency tree carries un-allowlisted
   // build scripts (ERR_PNPM_IGNORED_BUILDS). The host's pi-ai adapter pulls in
   // postinstall-only deps (@google/genai/protobufjs), so pre-seed
@@ -3851,7 +3963,7 @@ async function installProfileTui(
   // itself a day later. Two releases inside the window (issue #1205) trip the
   // same gate on the OLD lockfile entry pnpm verifies before the swap, so
   // both the target and the still-installed updatedFrom are exempted.
-  if (targetVersion !== undefined) {
+  if (targetVersion !== undefined && tarballUrl === undefined) {
     const releaseAge = ensureProfileReleaseAgeExclude(
       profile,
       targetVersion,
@@ -3943,10 +4055,11 @@ async function installProfileTui(
       installed = installedTuiVersion()
     }
     if (installed !== targetVersion) {
+      const repairSpec = tarballUrl ?? `${PACKAGE_NAME}@${targetVersion}`
       process.stderr.write(
         `dsh-tui: update completed but the profile still runs ${installed ?? 'an unreadable version'} ` +
           `(expected ${targetVersion}) — the profile is half-updated. Repair manually with:\n` +
-          `  dsh plugin --profile ${profile} add ${PACKAGE_NAME}@${targetVersion}\n`,
+          `  dsh plugin --profile ${profile} add ${repairSpec}\n`,
       )
       return { code: 1, installed }
     }
@@ -4053,7 +4166,14 @@ export async function updateTui(
     // engine and launcher layers.
     process.stderr.write(`${t('update-tui-already-current', { version: updatedFrom || 'unknown' })}\n`)
   } else {
-    const result = await installProfileTui(profile, targetVersion, signal, updatedFrom, plan.hostPackageDir)
+    const result = await installProfileTui(
+      profile,
+      targetVersion,
+      signal,
+      updatedFrom,
+      plan.hostPackageDir,
+      plan.tui.kind === 'update' ? plan.tui.tarballUrl : undefined,
+    )
     if (result.code !== 0) {
       return {
         code: result.code,
@@ -4171,7 +4291,10 @@ export async function updateTui(
   let launcher: LauncherAlignOutcome | undefined
   if (signal?.aborted) return { code: 130, updatedFrom, installed, ...(host === undefined ? {} : { host }), tuiChanged, compatible: plan.compatible }
   if (shouldAlign) {
-    launcher = await alignGlobalLauncher(installed === '' ? undefined : installed, { signal })
+    launcher = await alignGlobalLauncher(installed === '' ? undefined : installed, {
+      signal,
+      ...(plan.tui.kind === 'update' && plan.tui.tarballUrl !== undefined ? { tarballUrl: plan.tui.tarballUrl } : {}),
+    })
   } else if (plan.launcher.kind === 'none') {
     launcher = { kind: 'none', reason: plan.launcher.reason }
   }
@@ -4181,7 +4304,7 @@ export async function updateTui(
   if (launcher?.cleanupUnconfirmed === true) {
     process.stderr.write(
       'dsh-tui: the global launcher installer could not be confirmed stopped — not restarting. ' +
-        `Inspect the global install, then update it manually with:\n  ${launcher.command ?? launcherManualCommand('npm', installed || 'latest')}\n`,
+        `Inspect the global install, then update it manually with:\n  ${launcher.command ?? launcherManualCommand('npm', installed || 'latest', undefined, undefined, plan.tui.kind === 'update' ? plan.tui.tarballUrl : undefined)}\n`,
     )
     return { code: 1, updatedFrom, installed, ...(host === undefined ? {} : { host }), tuiChanged, compatible: false }
   }
@@ -4197,7 +4320,7 @@ export async function updateTui(
   } else if (launcher?.kind === 'installed') {
     process.stderr.write(`dsh-tui: global launcher updated with pnpm add -g (${launcher.version ?? 'unknown'}).\n`)
   } else if (launcher?.kind === 'failed') {
-    const command = launcher.command ?? launcherManualCommand('npm', installed || 'latest')
+    const command = launcher.command ?? launcherManualCommand('npm', installed || 'latest', undefined, undefined, plan.tui.kind === 'update' ? plan.tui.tarballUrl : undefined)
     const previousHost = host?.from ?? plan.currentHost
     const advancedHost = [
       host?.verified === true ? host.to : undefined,
