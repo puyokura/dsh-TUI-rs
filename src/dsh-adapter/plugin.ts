@@ -2896,7 +2896,7 @@ export async function apply(ctx: Context, runtimeConfig: RuntimeConfig<Config>, 
             label: 'Character-cell image thumbnails (forced off)',
             descriptions: { zh: '无图形协议缩略图（环境强制关闭）', ja: '文字セル画像サムネイル（強制オフ）' },
             hint: 'Checkbox saves your preference. Relaunch without DSH_TUI_IMAGE_TEXT_FALLBACK=0 to enable half-block thumbnails.',
-            hintDescriptions: { zh: '勾选框保存偏好；移除 DSH_TUI_IMAGE_TEXT_FALLBACK=0 后重新启动才会生效。', ja: 'チェックボックスは好みを保存します。DSH_TUI_IMAGE_TEXT_FALLBACK=0 を外して再起動するとハーフブロックのサムネイルが有効になります。' },
+            hintDescriptions: { zh: '勾选框保存偏好；移除 DSH_TUI_IMAGE_TEXT_FALLBACK=0 后重新启动才会生效。', ja: 'チェックボックスで設定を保存します。DSH_TUI_IMAGE_TEXT_FALLBACK=0 を外して再起動すると、ハーフブロックのサムネイルが有効になります。' },
           } : {}),
           format(value: unknown): string {
             // Unset in settings.yaml: the effective default is on.

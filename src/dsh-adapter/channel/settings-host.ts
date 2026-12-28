@@ -264,7 +264,7 @@ export function webSettingsSections(ctx: ServiceLookup, namespaces: readonly Set
       {
         path: ['fetchProvider'], label: 'Fetch', descriptions: { zh: '抓取', ja: 'フェッチ' }, kind: 'text',
         hint: 'Select DeepSeek Fetch API or local HTTP fetch. Changes apply to the next operation.',
-        hintDescriptions: { zh: '选择 DeepSeek Fetch API 或本地 HTTP 抓取，保存后从下一次操作生效。', ja: 'DeepSeek Fetch API かローカル HTTP フェッチを選択します。変更は次の操作から適用されます。' },
+        hintDescriptions: { zh: '选择 DeepSeek Fetch API 或本地 HTTP 抓取，保存后从下一次操作生效。', ja: 'DeepSeek Fetch API またはローカル HTTP フェッチを選択します。変更は次の操作から適用されます。' },
         options: [
           { value: 'deepseek-fetch-api', label: 'Fetch API', descriptions: { zh: '抓取 API', ja: 'フェッチ API' } },
           { value: 'http', label: 'HTTP' },
@@ -276,7 +276,7 @@ export function webSettingsSections(ctx: ServiceLookup, namespaces: readonly Set
     ],
   })
   const countField: TuiSettingsField = {
-    path: ['count'], label: 'Search result count', descriptions: { zh: '搜索结果数', ja: '検索結果の件数' }, kind: 'number',
+    path: ['count'], label: 'Search result count', descriptions: { zh: '搜索结果数', ja: '検索結果件数' }, kind: 'number',
     parse(text) {
       if (text.trim() === '') return { kind: 'clear' }
       const value = Number(text)
@@ -298,36 +298,36 @@ export function webSettingsSections(ctx: ServiceLookup, namespaces: readonly Set
         {
           path: ['searchBaseURL'], label: 'Search API base URL', descriptions: { zh: '搜索 API 基础地址', ja: '検索 API ベース URL' }, kind: 'text',
           hint: 'Optional Search endpoint including its path prefix; /search is appended. Pinning one takes Search off the conversation billing credential.',
-          hintDescriptions: { zh: '可选的搜索端点（含路径前缀，末尾自动追加 /search）。固定后搜索不再跟随会话的计费凭据。', ja: '省略可能な検索エンドポイント（パスプレフィックスを含む。末尾に /search が自動で追加されます）。固定すると検索は会話の課金認証情報に従わなくなります。' },
+          hintDescriptions: { zh: '可选的搜索端点（含路径前缀，末尾自动追加 /search）。固定后搜索不再跟随会话的计费凭据。', ja: '省略可能な検索エンドポイント（パスプレフィックスを含む。末尾に /search が自動的に追加されます）。固定すると、検索は会話の課金認証情報に従わなくなります。' },
         },
         {
           path: ['searchApiKeyEnv'], label: 'Search API key reference', descriptions: { zh: '搜索 API 密钥引用', ja: '検索 API キー参照' }, kind: 'text',
           parse: credentialRefWrite,
           hint: 'Credential reference the pinned Search endpoint uses; empty falls back to DEEPSEEK_API_KEY, or to the billing credential when no endpoint is pinned.',
-          hintDescriptions: { zh: '固定搜索端点使用的凭据引用；留空时回退 DEEPSEEK_API_KEY，未固定端点时改用计费凭据。', ja: '固定した検索エンドポイントが使う認証情報の参照。空なら DEEPSEEK_API_KEY にフォールバックし、エンドポイント未固定なら課金認証情報を使います。' },
+          hintDescriptions: { zh: '固定搜索端点使用的凭据引用；留空时回退 DEEPSEEK_API_KEY，未固定端点时改用计费凭据。', ja: '固定した検索エンドポイントで使用する認証情報の参照。空の場合は DEEPSEEK_API_KEY にフォールバックし、エンドポイントが固定されていない場合は課金認証情報を使用します。' },
         },
         {
           path: ['searchBilling'], label: 'Search billing', descriptions: { zh: '搜索计费凭据', ja: '検索の課金' }, kind: 'select',
           options: BILLING_OPTIONS,
           hint: 'Credential Search sends without its own endpoint/key. Auto follows the conversation.',
-          hintDescriptions: { zh: '搜索未固定自身端点/密钥时使用的凭据；自动跟随会话。', ja: '検索が独自のエンドポイント/キーを持たない場合に使う認証情報。自動なら会話に従います。' },
+          hintDescriptions: { zh: '搜索未固定自身端点/密钥时使用的凭据；自动跟随会话。', ja: '検索が独自のエンドポイント/キーを持たない場合に使用する認証情報。「自動」の場合は会話に従います。' },
         },
         {
           path: ['fetchBaseURL'], label: 'Fetch API base URL', descriptions: { zh: '抓取 API 基础地址', ja: 'フェッチ API ベース URL' }, kind: 'text',
           hint: 'Optional Fetch endpoint including its path prefix; /fetch is appended. Pinning one takes Fetch off the conversation billing credential.',
-          hintDescriptions: { zh: '可选的抓取端点（含路径前缀，末尾自动追加 /fetch）。固定后抓取不再跟随会话的计费凭据。', ja: '省略可能なフェッチエンドポイント（パスプレフィックスを含む。末尾に /fetch が自動で追加されます）。固定するとフェッチは会話の課金認証情報に従わなくなります。' },
+          hintDescriptions: { zh: '可选的抓取端点（含路径前缀，末尾自动追加 /fetch）。固定后抓取不再跟随会话的计费凭据。', ja: '省略可能なフェッチエンドポイント（パスプレフィックスを含む。末尾に /fetch が自動的に追加されます）。固定すると、フェッチは会話の課金認証情報に従わなくなります。' },
         },
         {
           path: ['fetchApiKeyEnv'], label: 'Fetch API key reference', descriptions: { zh: '抓取 API 密钥引用', ja: 'フェッチ API キー参照' }, kind: 'text',
           parse: credentialRefWrite,
           hint: 'Credential reference the pinned Fetch endpoint uses; empty falls back to DEEPSEEK_API_KEY, or to the billing credential when no endpoint is pinned.',
-          hintDescriptions: { zh: '固定抓取端点使用的凭据引用；留空时回退 DEEPSEEK_API_KEY，未固定端点时改用计费凭据。', ja: '固定したフェッチエンドポイントが使う認証情報の参照。空なら DEEPSEEK_API_KEY にフォールバックし、エンドポイント未固定なら課金認証情報を使います。' },
+          hintDescriptions: { zh: '固定抓取端点使用的凭据引用；留空时回退 DEEPSEEK_API_KEY，未固定端点时改用计费凭据。', ja: '固定したフェッチエンドポイントで使用する認証情報の参照。空の場合は DEEPSEEK_API_KEY にフォールバックし、エンドポイントが固定されていない場合は課金認証情報を使用します。' },
         },
         {
           path: ['fetchBilling'], label: 'Fetch billing', descriptions: { zh: '抓取计费凭据', ja: 'フェッチの課金' }, kind: 'select',
           options: BILLING_OPTIONS,
           hint: 'Credential Fetch sends without its own endpoint/key. Auto follows the conversation.',
-          hintDescriptions: { zh: '抓取未固定自身端点/密钥时使用的凭据；自动跟随会话。', ja: 'フェッチが独自のエンドポイント/キーを持たない場合に使う認証情報。自動なら会話に従います。' },
+          hintDescriptions: { zh: '抓取未固定自身端点/密钥时使用的凭据；自动跟随会话。', ja: 'フェッチが独自のエンドポイント/キーを持たない場合に使用する認証情報。「自動」の場合は会話に従います。' },
         },
       ]
       : [

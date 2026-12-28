@@ -213,7 +213,7 @@ try {
   await new Promise(resolve => setTimeout(resolve, 100))
   const emptyRender = renderedText()
   assert.equal(emptyRender.includes('duplicate command'), false, 'empty history search clears old rows')
-  assert.match(emptyRender, /没有匹配的命令|No matching commands|一致するコマンドがありません/, 'empty history search shows empty state')
+  assert.match(emptyRender, /没有匹配的命令|No matching commands|一致するコマンド(?:が|は)ありません/, 'empty history search shows empty state')
   app.unmount()
 
   const parallelHome = mkdtempSync(join(tmpdir(), 'dsh-tui-history-parallel-'))

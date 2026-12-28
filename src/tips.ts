@@ -32,7 +32,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'keys-rewind',
     group: 'keys',
-    zh: '空输入双击 Esc = 时间回溯，可改完重发', ja: '空の入力で Esc を 2 回押すと時間を巻き戻せる。編集して再送',
+    zh: '空输入双击 Esc = 时间回溯，可改完重发', ja: '空の入力状態で Esc を 2 回押すと時間を巻き戻せる。編集して再送',
     en: 'Double-Esc on empty input rewinds time; edit and resend',
   },
   {
@@ -80,7 +80,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'keys-vim',
     group: 'keys',
-    zh: '/vim 开启输入框 vim 编辑：Esc 切 normal，i/a/o 回 insert', ja: '/vim で入力欄の vim 編集を有効化：Esc で normal、i/a/o で insert に戻る',
+    zh: '/vim 开启输入框 vim 编辑：Esc 切 normal，i/a/o 回 insert', ja: '/vim で入力欄の vim 編集を有効にする：Esc で normal、i/a/o で insert に戻る',
     en: '/vim enables vim editing: Esc to normal, i/a/o back to insert',
   },
   {
@@ -110,7 +110,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'keys-ctrl-p',
     group: 'keys',
-    zh: 'Ctrl+P 切换启动时的上下文加载面板', ja: 'Ctrl+P で起動時の読み込み済みコンテキストパネルを切り替え',
+    zh: 'Ctrl+P 切换启动时的上下文加载面板', ja: 'Ctrl+P で起動時に読み込まれたコンテキストパネルを切り替え',
     en: 'Ctrl+P toggles the startup loaded-context panel',
   },
   {
@@ -128,7 +128,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'keys-edit-keys',
     group: 'keys',
-    zh: 'Ctrl+U/K/W 快速删行首/行尾/前一词', ja: 'Ctrl+U/K/W で行頭/行末/前の単語まで削除',
+    zh: 'Ctrl+U/K/W 快速删行首/行尾/前一词', ja: 'Ctrl+U/K/W で行頭/行末/直前の単語まで削除',
     en: 'Ctrl+U/K/W delete to line start, end, or previous word',
   },
   {
@@ -218,7 +218,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'keys-composer-fold',
     group: 'keys',
-    zh: '粘贴大段（≥6 行或 ≥600 字）折成 ▸ 小条，点它或 Esc 展开；Enter 提交的还是全文', ja: '大きな貼り付け（6 行以上または 600 文字以上）は ▸ の小片に折りたたまれる。クリックか Esc で展開、Enter で全文送信',
+    zh: '粘贴大段（≥6 行或 ≥600 字）折成 ▸ 小条，点它或 Esc 展开；Enter 提交的还是全文', ja: '大きな貼り付け（6行以上または600文字以上）は ▸ の小さな断片に折りたたまれる。クリックか Esc で展開、Enter で全文送信',
     en: 'Big pastes (≥6 lines or ≥600 chars) fold into a ▸ chip; click or Esc expands, Enter sends it all',
   },
   {
@@ -268,7 +268,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'cmd-btw',
     group: 'commands',
-    zh: '/btw 侧问：不打断主回合、不留历史', ja: '/btw は傍題の質問：ターンを中断せず、履歴にも残らない',
+    zh: '/btw 侧问：不打断主回合、不留历史', ja: '/btw は余談の質問：ターンを中断せず、履歴にも残らない',
     en: '/btw asks aside: no interruption, no history',
   },
   {
@@ -280,7 +280,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'cmd-jobs',
     group: 'commands',
-    zh: '/jobs 面板实时跟踪后台任务：状态、运行时长、退出码，k 键停止', ja: '/jobs パネルでバックグラウンドジョブをリアルタイムに追跡：状態・実行時間・終了コード。k キーで停止',
+    zh: '/jobs 面板实时跟踪后台任务：状态、运行时长、退出码，k 键停止', ja: '/jobs パネルでバックグラウンドジョブをリアルタイムで追跡：状態・実行時間・終了コード。k キーで停止',
     en: '/jobs tracks background jobs live: status, elapsed time, exit code; k kills',
   },
   {
@@ -298,7 +298,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'cmd-balance',
     group: 'commands',
-    zh: '/balance 查 DeepSeek 官方余额，点击行可刷新', ja: '/balance で DeepSeek 公式の残高を確認。行をクリックで更新',
+    zh: '/balance 查 DeepSeek 官方余额，点击行可刷新', ja: '/balance で DeepSeek 公式の残高を確認。行をクリックして更新',
     en: '/balance shows your DeepSeek balance; click the row to refresh',
   },
   {
@@ -358,7 +358,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'cmd-preset',
     group: 'commands',
-    zh: '/preset 切换内核 Agent 预设（standard/chat/ptc 等）', ja: '/preset でカーネルのエージェントプリセットを切替（standard/chat/ptc/minimal/cordis）',
+    zh: '/preset 切换内核 Agent 预设（standard/chat/ptc 等）', ja: '/preset でカーネルのエージェントプリセットを切り替え（standard/chat/ptc/minimal/cordis）',
     en: '/preset switches the kernel agent preset: standard/chat/ptc/minimal/cordis',
   },
   {
@@ -444,7 +444,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'flow-steer',
     group: 'workflow',
-    zh: '模型工作时：Enter 加塞、Tab 排队、Ctrl+Enter 打断；/ 命令照常执行', ja: '実行中は Enter で追加指示、Tab で順番待ち、Ctrl+Enter で中断。/ コマンドは通常どおり実行できる',
+    zh: '模型工作时：Enter 加塞、Tab 排队、Ctrl+Enter 打断；/ 命令照常执行', ja: '実行中は Enter で追加指示、Tab で順番待ち、Ctrl+Enter で中断。/ コマンドは通常通り実行できる',
     en: 'While working: Enter steers, Tab queues, Ctrl+Enter interrupts; / commands still run',
   },
   {
@@ -468,7 +468,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'flow-tree-search',
     group: 'workflow',
-    zh: '/tree 顶部搜索框直接打字过滤分支', ja: '/tree の上部検索ボックスに入力するとブランチを絞り込める',
+    zh: '/tree 顶部搜索框直接打字过滤分支', ja: '/tree 上部の検索ボックスに入力するとブランチを絞り込める',
     en: 'In /tree, type in the search box to filter branches',
   },
   {
@@ -552,13 +552,13 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'flow-question-fold',
     group: 'workflow',
-    zh: '问卷面板 Ctrl+K 或点标题行折叠；挂起时 Esc/Ctrl+C 先展开，不直接取消', ja: '質問パネルは Ctrl+K かタイトル行のクリックで折りたたみ。保留中に Esc/Ctrl+C を押すとまず展開され、いきなり取り消しにはならない',
+    zh: '问卷面板 Ctrl+K 或点标题行折叠；挂起时 Esc/Ctrl+C 先展开，不直接取消', ja: '質問パネルは Ctrl+K またはタイトル行のクリックで折りたたむ。保留中に Esc/Ctrl+C を押すとまず展開され、すぐに取り消されることはない',
     en: 'Fold the question panel with Ctrl+K or its header; when pending, Esc/Ctrl+C expands first',
   },
   {
     id: 'flow-plan-review',
     group: 'workflow',
-    zh: '计划评审按 1 / 2 数字键快速批准或反馈', ja: '計画レビューは 1 / 2 の数字キーで承認またはフィードバックをすばやく',
+    zh: '计划评审按 1 / 2 数字键快速批准或反馈', ja: '計画レビューは 1 / 2 の数字キーで承認またはフィードバックをすばやく行う',
     en: 'Plan review: press 1 / 2 to approve or give feedback fast',
   },
   {
@@ -576,13 +576,13 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'flow-recap-open',
     group: 'workflow',
-    zh: '打开会话自动出回顾摘要，点击回顾行展开详情', ja: 'セッションを開くと振り返りの要約が自動表示。行をクリックで詳細を展開',
+    zh: '打开会话自动出回顾摘要，点击回顾行展开详情', ja: 'セッションを開くと振り返りの要約が自動表示される。行をクリックすると詳細が展開される',
     en: 'Opening a session auto-shows a recap; click the row to expand',
   },
   {
     id: 'flow-file-actions',
     group: 'workflow',
-    zh: '全屏模式下点击转录中的文件路径：打开/定位/复制', ja: '全画面モードでトランスクリプトのファイルパスをクリック：開く/場所を示す/コピー',
+    zh: '全屏模式下点击转录中的文件路径：打开/定位/复制', ja: '全画面モードでトランスクリプトのファイルパスをクリック：開く/場所を表示/コピー',
     en: 'Click a file path in the transcript (fullscreen): open, reveal, copy',
   },
   {
@@ -662,13 +662,13 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'disp-theme-status',
     group: 'display',
-    zh: '/theme status 查看 auto 实际解析到的色板', ja: '/theme status で auto が実際に解決した色パレットを表示',
+    zh: '/theme status 查看 auto 实际解析到的色板', ja: '/theme status で auto が実際に解決したカラーパレットを表示',
     en: '/theme status shows which palette auto resolved to',
   },
   {
     id: 'disp-lang',
     group: 'display',
-    zh: '/lang zh|en 界面语言即时切换', ja: '/lang zh|en で UI の表示言語を即時切替',
+    zh: '/lang zh|en 界面语言即时切换', ja: '/lang zh|en で UI の表示言語を即座に切り替え',
     en: '/lang zh|en switches UI language instantly',
   },
   {
@@ -680,7 +680,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'disp-diff-layout',
     group: 'display',
-    zh: '/settings 里 diffLayout 切双栏/单栏 diff', ja: '/settings の diffLayout で diff を左右分割/統合表示に切替',
+    zh: '/settings 里 diffLayout 切双栏/单栏 diff', ja: '/settings の diffLayout で diff を左右分割/統合表示に切り替え',
     en: 'In /settings, diffLayout switches split/unified diff',
   },
   {
@@ -710,7 +710,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'disp-mouse',
     group: 'display',
-    zh: '全屏模式鼠标拖选即复制；Esc 取消选区', ja: '全画面ではドラッグ選択ですぐコピー、Esc で選択解除',
+    zh: '全屏模式鼠标拖选即复制；Esc 取消选区', ja: '全画面ではドラッグ選択ですぐにコピー、Esc で選択解除',
     en: 'Drag-select copies instantly in fullscreen; Esc cancels',
   },
   {
@@ -728,7 +728,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'disp-wheel-sel',
     group: 'display',
-    zh: '滚轮滚动指针下的内容，选区随已选内容协调移动', ja: 'ホイールはポインタ下の内容をスクロール。選択範囲は選択済みの内容に追従して動く',
+    zh: '滚轮滚动指针下的内容，选区随已选内容协调移动', ja: 'ホイールはポインタ下のコンテンツをスクロール。選択範囲は選択済みの内容に追従して動く',
     en: 'The wheel scrolls content under the pointer; the selection follows its selected content',
   },
   {
@@ -838,13 +838,13 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'pit-version-skew',
     group: 'pitfalls',
-    zh: '提示版本错位时，按提示 npm install -g 对齐启动器', ja: 'バージョンのずれが出たら、npm install -g のヒントに従ってランチャーを揃えてください',
+    zh: '提示版本错位时，按提示 npm install -g 对齐启动器', ja: 'バージョンの不一致が発生した場合は、npm install -g の指示に従ってランチャーを揃えてください',
     en: 'On version skew, follow the npm install -g hint to align the launcher',
   },
   {
     id: 'pit-drift',
     group: 'pitfalls',
-    zh: 'logo ⚠ 提示 dsh 版本不符时，按提示 npm i -g @deepseek-ai/dsh 对齐', ja: 'ロゴが dsh のバージョン不一致を警告したら、npm i -g @deepseek-ai/dsh のヒントに従って揃えてください',
+    zh: 'logo ⚠ 提示 dsh 版本不符时，按提示 npm i -g @deepseek-ai/dsh 对齐', ja: 'ロゴが dsh のバージョン不一致を警告した場合は、npm i -g @deepseek-ai/dsh の指示に従って揃えてください',
     en: 'When the logo warns about dsh versions, follow the npm i -g @deepseek-ai/dsh hint',
   },
   {
@@ -862,7 +862,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'pit-minimal',
     group: 'pitfalls',
-    zh: '内核「极简模式」预设不提供问卷。DSH 0.4 支持 /compact 压缩上下文。「极简界面」只改显示', ja: 'DSH 0.4 の Minimal プリセットは /compact に対応しますが質問は提供しません。Minimal UI は表示だけを変えます',
+    zh: '内核「极简模式」预设不提供问卷。DSH 0.4 支持 /compact 压缩上下文。「极简界面」只改显示', ja: 'DSH 0.4 の Minimal プリセットは /compact に対応しますが、質問は提供しません。Minimal UI は表示のみを変えます',
     en: 'DSH 0.4 Minimal supports /compact but omits questionnaires. Minimal UI only changes the display',
   },
   {
@@ -880,13 +880,13 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'pit-terminal',
     group: 'pitfalls',
-    zh: '需要交互 TTY；推荐 Windows Terminal ≥110 列', ja: '対話的な TTY が必要です。Windows Terminal の 110 桁以上を推奨',
+    zh: '需要交互 TTY；推荐 Windows Terminal ≥110 列', ja: '対話型 TTY が必要です。Windows Terminal の 110 桁以上を推奨',
     en: 'An interactive TTY is required; try Windows Terminal ≥110 cols',
   },
   {
     id: 'pit-safe-mode',
     group: 'pitfalls',
-    zh: 'dsh 异常退出会提示进入 dsh-tui safe：只读诊断 + 干净救援 profile', ja: 'dsh が異常終了すると dsh-tui safe への案内が出ます。読み取り専用の診断とクリーンな救援プロファイルを提供',
+    zh: 'dsh 异常退出会提示进入 dsh-tui safe：只读诊断 + 干净救援 profile', ja: 'dsh が異常終了すると dsh-tui safe への案内が表示されます。読み取り専用の診断とクリーンな救援プロファイルを提供します',
     en: 'When dsh exits badly, dsh-tui safe offers read-only diagnostics and a clean rescue profile',
   },
   {
