@@ -378,9 +378,23 @@ LaTeXレンダラーは110件の入力についてRust/WASMとTS実装の出力�
 | 8 | ツールカードの差分計算（`src/components/SplitDiffView.tsx`、`approvalDiffLines.ts`、`diffPatch.ts`、`AssistantToolUseMessage.tsx`） | `diffLines`、`diffWords`、`structuredPatch`、`parsePatch`をRust/WASMで実装済み |
 | 9 | Yogaフレックスボックスレイアウト（`src/native-ts/yoga-layout/index.ts`） | ノードツリー・スタイル・measureコールバック・レイアウト計算をRust/WASMで実装済み |
 
+## 残った移植項目
+
+| 番号 | 対象 | 現在の実装 | リスク・理由 | 次の一手 |
+| --- | --- | --- | --- | --- |
+| 1 | Markdown字句解析（`src/terminal-utils/markdown.ts`、`StreamingMarkdown.tsx`） | TSの`marked` | 高。外部ライブラリ規模で、math・CJK強調の拡張トークンとトークン種別の回帰テストがある | TSのまま維持する。移植する場合は対象機能を絞って別作業にする |
+| 2 | Markdown ANSI整形（`markdown.ts`の`dispatch`と各レンダラー） | TS | 中〜高。テーマ色、OSC 8リンク、ファイルパス・イシュー参照、数式レンダリングと結合している | TSのまま維持する。移植時はテーマ・リンク・数式の受け渡しを先に設計する |
+| 3 | シンタックスハイライト本体（`cliHighlight.ts`、`syntaxRuns.ts`） | TSの`cli-highlight`と`highlight.js` | 高。highlight.jsの言語定義とテーマ変換が大きく、出力の一致検証も広い | TSのまま維持する。対応言語を限定する場合も別作業として扱う |
+| 4 | Markdown拡張トークナイザ（`math.ts`、`cjk-emphasis.ts`） | TS | 中。`marked`の拡張APIから呼ばれ、コードスパンやストリーミング境界の判定を持つ | lexer本体を移植する場合に一緒に検討する |
+| 5 | キー入力の状態管理（`parse-keypress.ts`の`parseMultipleKeypresses`） | TS | 高。win32入力、paste、マウス保持、端末応答保持の状態機械とタイマーを持つ | プロファイルでボトルネックを確認するまで着手しない |
+| 6 | キー入力の非ESC高速経路（`parse-keypress.ts`） | TS | 低。ESCを含まない単一文字入力をWASM呼び出しなしで処理する意図的な経路 | TSのまま維持する |
+| 7 | termio Parserの全アクション（`termio/parser.ts`、`Ansi.tsx`のフォールバック） | TS | 中。Rustの`parseAnsiTextRust`が使えない場合の経路で、SGR・OSC・制御文字の意味解釈を担う | RustのANSI解析が常に使える環境ではフォールバックとして維持する |
+| 8 | `wrapAnsi`のストリーミング用スロット（`wrapAnsi.ts`） | TS | 低。状態は小さいが、WASM境界を増やすと逆に遅くなる可能性がある | #2の完全Rust化を行う場合の候補にする |
+| 9 | 文字列幅・折返しのフォールバック（`stringWidth.ts`、`wrap-text.ts`、`wrapAnsi.ts`） | TS | 低。`Intl.Segmenter`、孤立サロゲート、U+094D、特殊文字種の境界ケースを担当する | TSフォールバックとして維持する |
+| 10 | Rust成果物の配布（WASMとSixelバイナリ） | リポジトリ内ビルドのみ | 高。未同梱のため、配布パッケージではTSフォールバックになる | WASMのビルド・同梱・読み込み経路・ライセンス確認を先に実施する |
+
 ## 残件
 
 - `dsh-tui-image`はまだnpmパッケージへ同梱していない。現在はリポジトリ上でビルドした場合のみ有効で、未ビルド環境では従来経路になる。配布する場合はプラットフォーム別バイナリの同梱、読み込み経路、ライセンス・ビルド検証が必要
-- Markdownの字句解析（marked）とシンタックスハイライト本体（cli-highlight/highlight.js）は外部ライブラリ規模が大きく、Rust化の対象外としてTSのまま維持する。プロンプトXMLタグ除去、ANSIラン解析、行分割は`dsh-tui-markdown`で実装済み
 - ビルド・計測を手動コマンドではなく`package.json`スクリプトなどで自動化する
 - `dsh-rules@0.1.7`はdsh `0.4.0-rc.1`非対応としてスキップされる警告が残る（既存環境側の互換性問題）
