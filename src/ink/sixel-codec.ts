@@ -120,11 +120,16 @@ function findRustQuantizer(): string | undefined {
   const cwd = process.cwd()
   candidates.push(join(cwd, 'rust/target/release/dsh-tui-image'))
   candidates.push(join(cwd, 'rust/target/debug/dsh-tui-image'))
+  const packagedBinary = `dsh-tui-image-${process.platform}-${process.arch}${process.platform === 'win32' ? '.exe' : ''}`
   try {
     let dir = dirname(fileURLToPath(import.meta.url))
     for (let depth = 0; depth < 8; depth += 1) {
       candidates.push(join(dir, 'rust/target/release/dsh-tui-image'))
+      if (process.platform === 'win32') candidates.push(join(dir, 'rust/target/release/dsh-tui-image.exe'))
       candidates.push(join(dir, 'rust/target/debug/dsh-tui-image'))
+      if (process.platform === 'win32') candidates.push(join(dir, 'rust/target/debug/dsh-tui-image.exe'))
+      candidates.push(join(dir, 'rust', 'bin', packagedBinary))
+      candidates.push(join(dir, 'rust', 'bin', 'dsh-tui-image'))
       const parent = dirname(dir)
       if (parent === dir) break
       dir = parent

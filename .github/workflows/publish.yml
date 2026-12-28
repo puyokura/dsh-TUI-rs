@@ -57,6 +57,9 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Add Rust wasm target
+        run: rustup target add wasm32-unknown-unknown
+
       - run: pnpm compile
 
       - name: Verify clean compile output

@@ -172,6 +172,9 @@ jobs:
 
       # lib/ is not checked in. Compile it once from a clean output directory;
       # the following gates reuse this exact runtime instead of rebuilding it.
+      - name: Add Rust wasm target
+        run: rustup target add wasm32-unknown-unknown
+
       - run: pnpm compile
 
       - name: Verify clean compile output

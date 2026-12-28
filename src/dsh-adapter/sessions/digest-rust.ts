@@ -59,6 +59,7 @@ function findWasm(): string | undefined {
     let dir = dirname(fileURLToPath(import.meta.url))
     for (let depth = 0; depth < 8; depth += 1) {
       candidates.push(join(dir, relative))
+      candidates.push(join(dir, 'rust', 'wasm', 'dsh_tui_session.wasm'))
       const parent = dirname(dir)
       if (parent === dir) break
       dir = parent

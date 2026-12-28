@@ -9,9 +9,9 @@ dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU�
 | 描画層 | TypeScript/TSXのReact/Ink実装 |
 | Rust実装 | Sixel画像のパレット量子化・透明マスク・Sixelエンコード（`dsh-tui-image`）、LaTeX数式レンダラー（`dsh-tui-math`）、セッションdigest・Codexロールアウト解析・パック済み行展開・イベントフィルタ（`dsh-tui-session`）、Markdown前処理・ANSIラン解析（`dsh-tui-markdown`）、ANSIトークナイズ・グラフェム分割・スタイル差分・ANSIスライス・ANSI付き折返し・ANSIテキスト解析・端末入力トークナイズ・キーシーケンス解析（`dsh-tui-ansi`）、表示幅計算・切り詰め（`dsh-tui-width`、共通処理は`dsh-tui-text`）、テキスト差分計算（`dsh-tui-diff`）、Yogaフレックスボックスレイアウト（`dsh-tui-yoga`）、BMP/DIB→PNG変換（`dsh-tui-bmp`） |
 | 対象バージョン | dsh-tui `0.23.0`、dsh `0.4.0-rc.1` |
-| ビルド | `cargo build --release --manifest-path rust/Cargo.toml` |
-| 配布 | Rustバイナリはまだnpmパッケージへ同梱していない。未ビルド環境では従来のsharp＋`sixel`経路へ自動フォールバックする |
-| 未配布 | LaTeX・セッション解析・ANSI解析などのWASMもまだnpmパッケージへ同梱していない。未配置環境ではTS実装へフォールバックする |
+| ビルド | `pnpm build:rust`でWASMとSixelヘルパーをビルドし、`pnpm compile`が`lib/rust`へ同梱する |
+| 配布 | npmパッケージにWASM 8件とホスト向けSixelヘルパー`lib/rust/bin/dsh-tui-image-<platform>-<arch>`を同梱する |
+| フォールバック | 成果物がない環境や`DSH_TUI_*_RUST=0`ではTS実装・従来のsharp＋`sixel`経路を使う |
 
 ## ファイル構成
 
@@ -49,6 +49,12 @@ dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU�
 ## ビルド
 
 ```sh
+# 8件のWASMとSixelヘルパーをまとめてビルド
+pnpm build:rust
+
+# コンパイルしてlib/rustへ同梱
+pnpm compile
+
 # Sixel画像バックエンド
 cargo build --release --manifest-path rust/Cargo.toml
 
@@ -77,11 +83,17 @@ cargo build --release --target wasm32-unknown-unknown -p dsh-tui-width --manifes
 cargo build --release --target wasm32-unknown-unknown -p dsh-tui-bmp --manifest-path rust/Cargo.toml
 ```
 
-Sixelの生成物は`rust/target/release/dsh-tui-image`、LaTeXの生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_math.wasm`、セッション解析の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_session.wasm`、Markdown補助の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_markdown.wasm`、ANSI解析の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_ansi.wasm`、差分計算の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_diff.wasm`、Yogaレイアウトの生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_yoga.wasm`、幅計算の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_width.wasm`、BMP変換の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_bmp.wasm`。TS側は次の順でSixelバイナリを探索する。
+Sixelの生成物は`rust/target/release/dsh-tui-image`、LaTeXの生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_math.wasm`、セッション解析の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_session.wasm`、Markdown補助の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_markdown.wasm`、ANSI解析の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_ansi.wasm`、差分計算の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_diff.wasm`、Yogaレイアウトの生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_yoga.wasm`、幅計算の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_width.wasm`、BMP変換の生成物は`rust/target/wasm32-unknown-unknown/release/dsh_tui_bmp.wasm`。
+
+`pnpm compile`は成果物が無ければ`scripts/build-rust.mjs --if-needed`を実行し、`lib/rust/wasm/`へ8件のWASMを、`lib/rust/bin/dsh-tui-image-<platform>-<arch>`へホスト向けSixelヘルパーをコピーする。Rustツールチェーンや`wasm32-unknown-unknown`ターゲットが無い環境ではコピーを省略し、TSフォールバックで動作する。`verify:package`は8件のWASMと現在のプラットフォーム向けSixelヘルパーがtarballに含まれることを検査する。
+
+TS側は次の順でSixelバイナリを探索する。
 
 1. 環境変数`DSH_TUI_IMAGE_BIN`のパス
 2. カレントディレクトリ配下の`rust/target/release/dsh-tui-image`と`rust/target/debug/dsh-tui-image`
-3. モジュールの場所から親ディレクトリへ辿った同じ相対パス
+3. モジュールの場所から親ディレクトリへ辿った`rust/target/...`と`rust/bin/dsh-tui-image-<platform>-<arch>`
+
+WASMローダーも環境変数、カレントディレクトリの`rust/target/...`、モジュールの親ディレクトリの`rust/target/...`と`rust/wasm/`を順に探索する。インストール済みパッケージでは`lib/rust/wasm/`と`lib/rust/bin/`が見つかる。
 
 ### 環境変数
 
@@ -391,12 +403,16 @@ LaTeXレンダラーは110件の入力についてRust/WASMとTS実装の出力�
 | 7 | termio Parserの全アクション（`termio/parser.ts`、`Ansi.tsx`のフォールバック） | TS | 中。Rustの`parseAnsiTextRust`が使えない場合の経路で、SGR・OSC・制御文字の意味解釈を担う | RustのANSI解析が常に使える環境ではフォールバックとして維持する |
 | 8 | `wrapAnsi`のストリーミング用スロット（`wrapAnsi.ts`） | TS | 低。状態は小さいが、移植すると入力全体を毎回WASMへ渡す必要があり、末尾だけ再折返しする利点がなくなる | TSのまま維持する |
 | 9 | 文字列幅・折返しのフォールバック（`stringWidth.ts`、`wrap-text.ts`、`wrapAnsi.ts`） | TS | 低。`Intl.Segmenter`、孤立サロゲート、U+094D、特殊文字種の境界ケースを担当する | TSフォールバックとして維持する |
-| 10 | Rust成果物の配布（WASMとSixelバイナリ） | リポジトリ内ビルドのみ | 高。未同梱のため、配布パッケージではTSフォールバックになる | WASMのビルド・同梱・読み込み経路・ライセンス確認を先に実施する |
+| 10 | Rust成果物の配布（WASMとSixelバイナリ） | npmパッケージへ同梱済み（`lib/rust`） | なし | プラットフォームを増やす場合は、対応する`dsh-tui-image-<platform>-<arch>`を追加する |
 
-低リスク候補のうち、非ESCキー入力の高速経路、`wrapAnsi`のストリーミング用スロット、文字列幅・折返しのフォールバックはTSのまま維持する。次に優先する移植作業はRust成果物の配布対応とする。
+低リスク候補のうち、非ESCキー入力の高速経路、`wrapAnsi`のストリーミング用スロット、文字列幅・折返しのフォールバックはTSのまま維持する。
+
+## `/update`
+
+このフォークの`/update`は、`puyokura/dsh-TUI-rs`のGitHub Releaseで配布される`dsh-tui-<version>.tgz`を更新元にする。GitHub APIの`releases/latest`で最新版とtarballアセットを確認し、プロファイル更新では`dsh plugin --profile <profile> add <tarball URL>`を実行する。リリース取得に失敗した場合はnpm registryへフォールバックするが、インストール元がこのフォークの場合は上流の同名パッケージへ置き換えない。スタンドアロン実行では同じリポジトリのリリースアセットと`SHA256SUMS`を使う。
 
 ## 残件
 
-- `dsh-tui-image`はまだnpmパッケージへ同梱していない。現在はリポジトリ上でビルドした場合のみ有効で、未ビルド環境では従来経路になる。配布する場合はプラットフォーム別バイナリの同梱、読み込み経路、ライセンス・ビルド検証が必要
-- ビルド・計測を手動コマンドではなく`package.json`スクリプトなどで自動化する
+- `dsh-tui-image`の同梱はビルドしたプラットフォーム向けのみ。他のプラットフォームではTSフォールバックになるため、必要なら対応バイナリを追加する
+- リリースタグごとに`dsh-tui-<version>.tgz`をGitHub Releaseへ添付する
 - `dsh-rules@0.1.7`はdsh `0.4.0-rc.1`非対応としてスキップされる警告が残る（既存環境側の互換性問題）

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { readFile } from 'node:fs/promises'
 import { GUIDE_DIR, guideFiles } from './guide-sources.mjs'
@@ -115,6 +115,27 @@ if (strayTypesJs.length > 0) {
 }
 if (![...packed].some(path => path.startsWith('lib/bundle/'))) {
   throw new Error('npm package is missing lib/bundle/ runtime outputs')
+}
+const rustWasm = [
+  'dsh_tui_ansi.wasm',
+  'dsh_tui_bmp.wasm',
+  'dsh_tui_diff.wasm',
+  'dsh_tui_markdown.wasm',
+  'dsh_tui_math.wasm',
+  'dsh_tui_session.wasm',
+  'dsh_tui_width.wasm',
+  'dsh_tui_yoga.wasm',
+]
+for (const name of rustWasm) {
+  const path = `lib/rust/wasm/${name}`
+  if (!packed.has(path)) throw new Error(`npm package is missing Rust WASM artifact: ${path}`)
+  const bytes = readFileSync(new URL(`../${path}`, import.meta.url))
+  if (!WebAssembly.validate(bytes)) throw new Error(`npm package contains an invalid Rust WASM artifact: ${path}`)
+}
+const rustBinary = `lib/rust/bin/dsh-tui-image-${process.platform}-${process.arch}${process.platform === 'win32' ? '.exe' : ''}`
+if (!packed.has(rustBinary)) throw new Error(`npm package is missing the Rust Sixel helper for this platform: ${rustBinary}`)
+if (process.platform !== 'win32' && (statSync(new URL(`../${rustBinary}`, import.meta.url)).mode & 0o111) === 0) {
+  throw new Error(`Rust Sixel helper is not executable: ${rustBinary}`)
 }
 if (packed.has('lib/invariant.js')) {
   throw new Error('npm package contains the obsolete hand-built invariant entry')
