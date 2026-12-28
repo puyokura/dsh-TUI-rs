@@ -17,6 +17,8 @@ export interface ExecFileNoThrowOptions {
   timeout?: number
   useCwd?: boolean
   cwd?: string
+  /** Discard stdout/stderr instead of holding pipes open (for daemonizing helpers such as wl-copy). */
+  ignoreOutput?: boolean
 }
 
 function appendBounded(chunks: Buffer[], chunk: Buffer, total: { value: number }): void {
@@ -36,13 +38,20 @@ function quoteWindowsArg(value: string): string {
 
 function spawnCommand(file: string, args: readonly string[], options?: ExecFileNoThrowOptions) {
   const isWindowsScript = process.platform === 'win32' && /\.(?:cmd|bat)$/iu.test(extname(file))
-  if (!isWindowsScript) return spawn(file, args, { timeout: options?.timeout, cwd: options?.cwd })
+  const stdio: ['pipe', 'ignore', 'ignore'] | undefined =
+    options?.ignoreOutput ? ['pipe', 'ignore', 'ignore'] : undefined
+  if (!isWindowsScript) return spawn(file, args, {
+    timeout: options?.timeout,
+    cwd: options?.cwd,
+    ...(stdio === undefined ? {} : { stdio }),
+  })
   const command = `"${[file, ...args].map(quoteWindowsArg).join(' ')}"`
   return spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', command], {
     timeout: options?.timeout,
     cwd: options?.cwd,
     windowsHide: true,
     windowsVerbatimArguments: true,
+    ...(stdio === undefined ? {} : { stdio }),
   })
 }
 

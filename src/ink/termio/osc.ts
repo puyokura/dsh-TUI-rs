@@ -218,7 +218,7 @@ let linuxCopy: 'wl-copy' | 'xclip' | 'xsel' | null | undefined
  * Fire-and-forget: failures are silent since OSC 52 may have succeeded.
  */
 function copyNative(text: string): void {
-  const opts = { input: text, useCwd: false, timeout: 2000 }
+  const opts = { input: text, useCwd: false, timeout: 2000, ignoreOutput: true }
   switch (process.platform) {
     case 'darwin':
       void execFileNoThrow('pbcopy', [], opts)
@@ -273,7 +273,7 @@ async function copyWindows(text: string): Promise<void> {
   for (const executable of ['powershell.exe', 'pwsh.exe']) {
     const result = await execFileNoThrow(executable, [
       '-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-Command', command,
-    ], { input: text, useCwd: false, timeout: 2000 })
+    ], { input: text, useCwd: false, timeout: 2000, ignoreOutput: true })
     if (result.code === 0) return
   }
   // Both tools failed or timed out: the caller still emits OSC 52.
