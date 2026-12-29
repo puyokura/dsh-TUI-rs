@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -237,6 +238,9 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: ci-build-${{ github.run_id }}
+      - name: Restore Rust helper executable bit
+        # upload/download-artifact は実行権限を保持しないため、配布物検査の前に戻す。
+        run: chmod +x lib/rust/bin/* 2>/dev/null || true
       - name: Smoke the restored build (artifact digest canary)
         # download-artifact 的 digest-mismatch 只报 error 不挡步骤：残缺的
         # lib 流进测试后报出费解的 ReferenceError（三次 CI 假失败均为此
