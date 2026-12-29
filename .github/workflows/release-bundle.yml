@@ -42,6 +42,7 @@ concurrency:
 jobs:
   bundle:
     needs: windows-installer
+    if: github.repository == 'ccch1mneyyy/dsh-TUI'
     runs-on: ubuntu-latest
     steps:
       # Build from the tag so bundles carry that tag's package.json version.
@@ -136,6 +137,7 @@ jobs:
           gh release upload --clobber -- "$tag" dist-release/*
 
   windows-installer:
+    if: github.repository == 'ccch1mneyyy/dsh-TUI'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -204,4 +206,3 @@ jobs:
             dist-windows/metadata.json
             dist-windows/downloads/SHASUMS256.txt
             dist-windows/smoke-result.json
-

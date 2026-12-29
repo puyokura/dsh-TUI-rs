@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   npm:
-    if: github.event_name == 'push'
+    if: github.repository == 'ccch1mneyyy/dsh-TUI' && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -142,7 +142,7 @@ jobs:
   # Generated notes follow a marker comment so reruns and backfills stay idempotent.
   release:
     needs: npm
-    if: ${{ !cancelled() && (needs.npm.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.npm.result == 'skipped')) }}
+    if: ${{ github.repository == 'ccch1mneyyy/dsh-TUI' && !cancelled() && (needs.npm.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.npm.result == 'skipped')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -257,7 +257,7 @@ jobs:
   # so a maintainer's release:published run and this call do not overlap.
   bundle:
     needs: release
-    if: needs.release.outputs.missing-assets == 'true'
+    if: github.repository == 'ccch1mneyyy/dsh-TUI' && needs.release.outputs.missing-assets == 'true'
     permissions:
       contents: write
     uses: ./.github/workflows/release-bundle.yml
