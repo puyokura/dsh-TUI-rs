@@ -1,0 +1,102 @@
+name: Release fork tarball
+
+# タグ push（v*）または手動実行で、Rust 成果物入りの npm tarball を
+# dsh-tui-<version>.tgz として GitHub Release に添付する。
+# /update はこの資産を更新元にするため、タグと package.json の版が一致する
+# ことを確認してから公開する。
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tarball を添付する既存タグ（例: v0.24.0）'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+# publish.yml と同じグループで直列化し、Release 作成と本文更新の競合を防ぐ。
+concurrency:
+  group: publish-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  tarball:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          submodules: recursive
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Add Rust wasm target
+        run: rustup target add wasm32-unknown-unknown
+
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build Rust artifacts and package
+        run: |
+          pnpm build:rust
+          pnpm compile
+          pnpm verify:package
+
+      - name: Check tag matches package version
+        env:
+          REF_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          tag="${REF_NAME#v}"
+          pkg="$(node -p "require('./package.json').version")"
+          [ "$tag" = "$pkg" ] || { echo "tag $tag != package.json $pkg"; exit 1; }
+
+      - name: Pack release tarball
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          mkdir -p dist-release
+          npm pack --ignore-scripts --pack-destination dist-release
+          mv "dist-release/deepseek-harness-tui-dsh-tui-${version}.tgz" "dist-release/dsh-tui-${version}.tgz"
+          ls -l dist-release
+
+      - name: Extract release notes
+        env:
+          REF_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${REF_NAME#v}"
+          notes="dist-release/release-notes.md"
+          awk -v want="## ${version}" '
+            index($0, want) == 1 { on = 1 }
+            on && /^## / && index($0, want) != 1 { exit }
+            on { print }
+          ' CHANGELOG.md > "$notes"
+          [ -s "$notes" ] || { echo "CHANGELOG.md has no section for ${version}"; exit 1; }
+          # publish.yml が generated notes を追記しないよう、単一版本文であることを示す。
+          { echo '<!-- dsh-tui:generated-notes -->'; cat "$notes"; } > "$notes.tmp"
+          mv "$notes.tmp" "$notes"
+          grep -c '^## ' "$notes"
+
+      - name: Create or update release and upload tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          tag="v${REF_NAME#v}"
+          version="${tag#v}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --notes-file dist-release/release-notes.md
+          else
+            gh release create "$tag" --verify-tag --title "$tag" --notes-file dist-release/release-notes.md
+          fi
+          gh release upload --clobber -- "$tag" "dist-release/dsh-tui-${version}.tgz"

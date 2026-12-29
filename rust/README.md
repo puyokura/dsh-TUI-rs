@@ -8,7 +8,7 @@ dsh-tuiの描画層はTypeScript/TSXのReact/Ink実装のまま維持し、CPU�
 | --- | --- |
 | 描画層 | TypeScript/TSXのReact/Ink実装 |
 | Rust実装 | Sixel画像のパレット量子化・透明マスク・Sixelエンコード（`dsh-tui-image`）、LaTeX数式レンダラー（`dsh-tui-math`）、セッションdigest・Codexロールアウト解析・パック済み行展開・イベントフィルタ（`dsh-tui-session`）、Markdown前処理・ANSIラン解析（`dsh-tui-markdown`）、ANSIトークナイズ・グラフェム分割・スタイル差分・ANSIスライス・ANSI付き折返し・ANSIテキスト解析・端末入力トークナイズ・キーシーケンス解析（`dsh-tui-ansi`）、表示幅計算・切り詰め（`dsh-tui-width`、共通処理は`dsh-tui-text`）、テキスト差分計算（`dsh-tui-diff`）、Yogaフレックスボックスレイアウト（`dsh-tui-yoga`）、BMP/DIB→PNG変換（`dsh-tui-bmp`） |
-| 対象バージョン | dsh-tui `0.23.0`、dsh `0.4.0-rc.1` |
+| 対象バージョン | dsh-tui `0.24.0`、dsh `0.4.0-rc.1` |
 | ビルド | `pnpm build:rust`でWASMとSixelヘルパーをビルドし、`pnpm compile`が`lib/rust`へ同梱する |
 | 配布 | npmパッケージにWASM 8件とホスト向けSixelヘルパー`lib/rust/bin/dsh-tui-image-<platform>-<arch>`を同梱する |
 | フォールバック | 成果物がない環境や`DSH_TUI_*_RUST=0`ではTS実装・従来のsharp＋`sixel`経路を使う |
@@ -368,7 +368,7 @@ LaTeXレンダラーは110件の入力についてRust/WASMとTS実装の出力�
 | プロファイル | `$DSH_HOME/profiles/dsh-tui-rust` |
 | 設定 | `dsh-tui`の`cordis.patch.yml`、`cordis.yml`、`web-search-duckduckgo.mjs`、`pnpm-workspace.yaml`、`compatibility.json`をコピー |
 | 認証情報 | 同じ`$DSH_HOME/.credentials.yaml`を共有 |
-| パッケージ | リポジトリのローカルビルドを`dsh-tui-0.23.0-local.tgz`としてプロファイル内へ同梱 |
+| パッケージ | リポジトリのローカルビルドを`dsh-tui-0.24.0-local.tgz`としてプロファイル内へ同梱 |
 | 起動 | `dsh --profile dsh-tui-rust` |
 | 確認 | 元のプロバイダー設定（`open-design`など）が読み込まれ、元のランディング画面で起動し、認証拒否なしで操作できた |
 
@@ -409,10 +409,9 @@ LaTeXレンダラーは110件の入力についてRust/WASMとTS実装の出力�
 
 ## `/update`
 
-このフォークの`/update`は、`puyokura/dsh-TUI-rs`のGitHub Releaseで配布される`dsh-tui-<version>.tgz`を更新元にする。GitHub APIの`releases/latest`で最新版とtarballアセットを確認し、プロファイル更新では`dsh plugin --profile <profile> add <tarball URL>`を実行する。リリース取得に失敗した場合はnpm registryへフォールバックするが、インストール元がこのフォークの場合は上流の同名パッケージへ置き換えない。スタンドアロン実行では同じリポジトリのリリースアセットと`SHA256SUMS`を使う。
+このフォークの`/update`は、`puyokura/dsh-TUI-rs`のGitHub Releaseで配布される`dsh-tui-<version>.tgz`を更新元にする。GitHub APIの`releases/latest`で最新版とtarballアセットを確認し、プロファイル更新では`dsh plugin --profile <profile> add <tarball URL>`を実行する。リリース取得に失敗した場合はnpm registryへフォールバックするが、インストール元がこのフォークの場合は上流の同名パッケージへ置き換えない。スタンドアロン実行では同じリポジトリのリリースアセットと`SHA256SUMS`を使う。タグをpushすると`.github/workflows/release-tarball.yml`がRust成果物入りtarballをビルドし、`CHANGELOG.md`の該当版だけを本文にしてGitHub Releaseへ添付する。
 
 ## 残件
 
 - `dsh-tui-image`の同梱はビルドしたプラットフォーム向けのみ。他のプラットフォームではTSフォールバックになるため、必要なら対応バイナリを追加する
-- リリースタグごとに`dsh-tui-<version>.tgz`をGitHub Releaseへ添付する
 - `dsh-rules@0.1.7`はdsh `0.4.0-rc.1`非対応としてスキップされる警告が残る（既存環境側の互換性問題）

@@ -1,3 +1,26 @@
+## 0.24.0
+
+### 変更点
+
+- Rust の WASM 8 件と Sixel ヘルパーを npm パッケージへ同梱し、各ローダーが `lib/rust` から読み込むようにしました。
+- `/update` を `puyokura/dsh-TUI-rs` の GitHub Release で配布する `dsh-tui-<version>.tgz` に対応させました。
+- 日本語 UI の文言を自然な表現へ整えました。
+- `dsh-working-activity` のステータス表示を日本語化しました。日本語の辞書・フレーズプール・停止理由・HUD を追加し、日本語で表示します。
+- クリップボード補助プロセスのパイプ解放と検証スクリプトの安定化を行いました。
+
+### 新機能
+
+- Rust 成果物のビルドを `pnpm build:rust` で自動化し、`pnpm compile` が `lib/rust` へ同梱します。`verify:package` が同梱物を検査します。
+- タグ push 時に `dsh-tui-<version>.tgz` をビルドして GitHub Release へ添付する workflow を追加しました。
+- `dsh-working-activity` の日本語表示に対応しました。
+
+### 注意点
+
+- Sixel ヘルパーはビルドしたプラットフォーム向けのみ同梱します。現在の Release は Linux x64 向けで、他のプラットフォームでは TS 実装へフォールバックします。
+- 日本語表示では `dsh-working-activity` のラベル・フレーズ・停止理由・HUD・完了表示を日本語で表示します。
+- 対応 DSH は `0.4.0-rc.1`、Node は `^24.22.3 || >=26.13.1` です。Claude/Codex/ACP バックエンドは従来どおり利用できます。
+- このリポジトリは `ccch1mneyyy/dsh-TUI` のフォークです。
+
 ## 0.23.0
 
 ### 変更点
