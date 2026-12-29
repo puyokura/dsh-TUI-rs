@@ -6,7 +6,7 @@
  * malformed, so callers keep the TypeScript implementation.
  */
 import type { AnsiCode } from '@alcalzone/ansi-tokenize'
-import type { TextStyle } from './termio/types.js'
+import type { Action, TextStyle } from './termio/types.js'
 import type { ParsedKey } from './parse-keypress.js'
 import { Buffer } from 'node:buffer'
 import { existsSync, readFileSync } from 'node:fs'
@@ -38,6 +38,7 @@ interface AnsiWasmExports extends WebAssembly.Exports {
   wrap_ansi(ptr: number, len: number, columns: number, hard: number, wordWrap: number, trim: number): number
   tokenize_input(ptr: number, units: number, state: number, flush: number, x10Mouse: number, splitInputControls: number): number
   parse_ansi_text(ptr: number, len: number): number
+  parse_ansi_tokens(ptr: number, len: number): number
   parse_keypress(ptr: number, len: number, kittyEventTypes: number): number
   result_ptr(): number
 }
@@ -112,6 +113,7 @@ function load(): AnsiWasmExports | undefined {
       typeof exports.wrap_ansi !== 'function' ||
       typeof exports.tokenize_input !== 'function' ||
       typeof exports.parse_ansi_text !== 'function' ||
+      typeof exports.parse_ansi_tokens !== 'function' ||
       typeof exports.parse_keypress !== 'function' ||
       typeof exports.result_ptr !== 'function' ||
       exports.memory === undefined
@@ -388,6 +390,102 @@ export function parseAnsiTextRust(text: string): { readonly runs: readonly RustA
       runs.push({ text: runText, style: style as TextStyle, url })
     }
     return { runs }
+  } catch {
+    return undefined
+  }
+}
+
+export interface RustParserState {
+  readonly style: TextStyle
+  readonly inLink: boolean
+  readonly linkUrl: string | undefined
+}
+
+export interface RustParserResult {
+  readonly actions: Action[]
+  readonly state: RustParserState
+}
+
+export function parseAnsiTokensRust(
+  tokens: readonly InputToken[],
+  parserState: RustParserState,
+): RustParserResult | undefined {
+  for (const token of tokens) {
+    if (hasLoneSurrogate(token.value)) return undefined
+  }
+  if (parserState.linkUrl !== undefined && hasLoneSurrogate(parserState.linkUrl)) return undefined
+  const exports = load()
+  if (exports === undefined) return undefined
+  let payload: string
+  try {
+    payload = JSON.stringify({
+      tokens: tokens.map(token => ({ type: token.type, value: token.value })),
+      state: {
+        style: parserState.style,
+        inLink: parserState.inLink,
+        linkUrl: parserState.linkUrl ?? null,
+      },
+    })
+  } catch {
+    return undefined
+  }
+  const bytes = callBytes(
+    exports,
+    (exp, ptr, len) => exp.parse_ansi_tokens(ptr, len),
+    encoder.encode(payload),
+  )
+  if (bytes === undefined) return undefined
+  try {
+    const parsed: unknown = JSON.parse(decoder.decode(bytes))
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    const record = parsed as Record<string, unknown>
+    const rawActions = record['actions']
+    const rawState = record['state']
+    if (
+      !Array.isArray(rawActions) ||
+      rawState === null ||
+      typeof rawState !== 'object' ||
+      Array.isArray(rawState)
+    ) {
+      return undefined
+    }
+    const actions: Action[] = []
+    for (const item of rawActions) {
+      if (item === null || typeof item !== 'object' || Array.isArray(item)) return undefined
+      const type = (item as Record<string, unknown>)['type']
+      if (typeof type !== 'string') return undefined
+      if (type === 'link') {
+        const linkAction = (item as Record<string, unknown>)['action']
+        if (linkAction !== null && typeof linkAction === 'object' && !Array.isArray(linkAction)) {
+          const linkRecord = linkAction as Record<string, unknown>
+          if (linkRecord['type'] === 'start' && !('params' in linkRecord)) {
+            linkRecord['params'] = undefined
+          }
+        }
+      }
+      actions.push(item as Action)
+    }
+    const stateRecord = rawState as Record<string, unknown>
+    const style = stateRecord['style']
+    const inLink = stateRecord['inLink']
+    const linkUrl = stateRecord['linkUrl']
+    if (
+      style === null ||
+      typeof style !== 'object' ||
+      Array.isArray(style) ||
+      typeof inLink !== 'boolean' ||
+      (linkUrl !== null && typeof linkUrl !== 'string')
+    ) {
+      return undefined
+    }
+    return {
+      actions,
+      state: {
+        style: style as TextStyle,
+        inLink,
+        linkUrl: linkUrl ?? undefined,
+      },
+    }
   } catch {
     return undefined
   }

@@ -6,6 +6,7 @@ mod wrap;
 mod input;
 mod text;
 mod keypress;
+mod parser;
 
 struct SyncVec(std::cell::UnsafeCell<Vec<u8>>);
 unsafe impl Sync for SyncVec {}
@@ -697,6 +698,23 @@ pub extern "C" fn parse_ansi_text(ptr: *const u8, len: usize) -> i32 {
         return -1;
     };
     finish_bytes(text::parse_ansi_text_json(text))
+}
+
+#[no_mangle]
+pub extern "C" fn parse_ansi_tokens(ptr: *const u8, len: usize) -> i32 {
+    let Some(bytes) = read_bytes(ptr, len) else {
+        return -1;
+    };
+    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+        return -1;
+    };
+    let Some(result) = parser::parse_tokens_json(&value) else {
+        return -1;
+    };
+    match serde_json::to_vec(&result) {
+        Ok(encoded) => finish_bytes(encoded),
+        Err(_) => -1,
+    }
 }
 
 #[no_mangle]

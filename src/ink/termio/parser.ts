@@ -12,6 +12,7 @@
  */
 
 import { getGraphemeSegmenter } from '../../utils/intl.js'
+import { parseAnsiTokensRust } from '../ansi-rust.js'
 import { C0 } from './ansi.js'
 import { CSI, CURSOR_STYLES, ERASE_DISPLAY, ERASE_LINE_REGION } from './csi.js'
 import { DEC } from './dec.js'
@@ -298,6 +299,19 @@ export class Parser {
    */
   feed(input: string): Action[] {
     const tokens = this.tokenizer.feed(input)
+    if (tokens.length === 0) return []
+    const rust = parseAnsiTokensRust(tokens, {
+      style: this.style,
+      inLink: this.inLink,
+      linkUrl: this.linkUrl,
+    })
+    if (rust !== undefined) {
+      this.style = rust.state.style
+      this.inLink = rust.state.inLink
+      this.linkUrl = rust.state.linkUrl
+      return rust.actions
+    }
+
     const actions: Action[] = []
 
     for (const token of tokens) {

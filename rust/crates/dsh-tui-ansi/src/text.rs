@@ -24,7 +24,7 @@ const NAMED_COLORS: [&str; 16] = [
 const UNDERLINE_STYLES: [&str; 6] = ["none", "single", "double", "curly", "dotted", "dashed"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Color {
+pub(crate) enum Color {
     Default,
     Named(usize),
     Indexed(i64),
@@ -32,7 +32,7 @@ enum Color {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct TextStyle {
+pub(crate) struct TextStyle {
     bold: bool,
     dim: bool,
     italic: bool,
@@ -171,7 +171,7 @@ fn parse_extended_color(params: &[Param], index: usize) -> Option<Color> {
     None
 }
 
-fn apply_sgr(param_string: &str, style: &TextStyle) -> TextStyle {
+pub(crate) fn apply_sgr(param_string: &str, style: &TextStyle) -> TextStyle {
     let params = parse_params(param_string);
     let mut result = style.clone();
     let mut index = 0usize;
@@ -245,7 +245,7 @@ fn apply_sgr(param_string: &str, style: &TextStyle) -> TextStyle {
     result
 }
 
-fn color_json(color: &Color) -> Value {
+pub(crate) fn color_json(color: &Color) -> Value {
     let mut map = Map::new();
     match color {
         Color::Default => {
@@ -272,7 +272,7 @@ fn color_json(color: &Color) -> Value {
     Value::Object(map)
 }
 
-fn style_json(style: &TextStyle) -> Value {
+pub(crate) fn style_json(style: &TextStyle) -> Value {
     let mut map = Map::new();
     map.insert("bold".to_string(), Value::Bool(style.bold));
     map.insert("dim".to_string(), Value::Bool(style.dim));
@@ -296,6 +296,63 @@ fn style_json(style: &TextStyle) -> Value {
         color_json(&style.underline_color),
     );
     Value::Object(map)
+}
+
+fn color_from_json(value: Option<&Value>) -> Color {
+    let Some(map) = value.and_then(Value::as_object) else {
+        return Color::Default;
+    };
+    match map.get("type").and_then(Value::as_str) {
+        Some("named") => map
+            .get("name")
+            .and_then(Value::as_str)
+            .and_then(|name| NAMED_COLORS.iter().position(|candidate| *candidate == name))
+            .map(Color::Named)
+            .unwrap_or(Color::Default),
+        Some("indexed") => map
+            .get("index")
+            .and_then(Value::as_i64)
+            .map(Color::Indexed)
+            .unwrap_or(Color::Default),
+        Some("rgb") => match (
+            map.get("r").and_then(Value::as_i64),
+            map.get("g").and_then(Value::as_i64),
+            map.get("b").and_then(Value::as_i64),
+        ) {
+            (Some(red), Some(green), Some(blue)) => Color::Rgb(red, green, blue),
+            _ => Color::Default,
+        },
+        _ => Color::Default,
+    }
+}
+
+pub(crate) fn style_from_json(value: &Value) -> TextStyle {
+    let Some(map) = value.as_object() else {
+        return TextStyle::default();
+    };
+    let bool_field = |name: &str| map.get(name).and_then(Value::as_bool).unwrap_or(false);
+    let underline = match map.get("underline").and_then(Value::as_str) {
+        Some("single") => "single",
+        Some("double") => "double",
+        Some("curly") => "curly",
+        Some("dotted") => "dotted",
+        Some("dashed") => "dashed",
+        _ => "none",
+    };
+    TextStyle {
+        bold: bool_field("bold"),
+        dim: bool_field("dim"),
+        italic: bool_field("italic"),
+        underline,
+        blink: bool_field("blink"),
+        inverse: bool_field("inverse"),
+        hidden: bool_field("hidden"),
+        strikethrough: bool_field("strikethrough"),
+        overline: bool_field("overline"),
+        fg: color_from_json(map.get("fg")),
+        bg: color_from_json(map.get("bg")),
+        underline_color: color_from_json(map.get("underlineColor")),
+    }
 }
 
 fn push_run(runs: &mut Vec<Run>, text: &str, style: &TextStyle, url: &Option<String>) {
