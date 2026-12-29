@@ -210,6 +210,9 @@ importers:
       yaml:
         specifier: ^2.9.0
         version: 2.9.1
+      zod:
+        specifier: ^4.4.3
+        version: 4.6.7
     devDependencies:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.354
@@ -487,9 +490,6 @@ importers:
       wrap-ansi:
         specifier: 10.0.2
         version: 10.0.2(patch_hash=a37e66f45ad1da7c4758830a88c567a0e60113a0fd1158739f7adf97c4e3d61f)
-      zod:
-        specifier: ^4.4.3
-        version: 4.6.7
     optionalDependencies:
       sharp:
         specifier: 0.35.6

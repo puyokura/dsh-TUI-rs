@@ -23,9 +23,15 @@
  * up-to-date profile install. A local `apply` shadows the star re-export, so
  * the row config can never turn publishing back on; a log-replaying
  * consumer mounts the bare package instead.
+ *
+ * The mounted implementation is the vendored copy under
+ * `./dsh-adapter/working-activity` (dsh-working-activity 0.7.1 plus Japanese
+ * localization); the star re-export stays on the upstream package for its
+ * types and `Config` schema.
  * @module @deepseek-harness-tui/dsh-tui/working-activity
  */
 import { apply as mountedApply } from 'dsh-working-activity'
+import { apply as localizedApply } from './dsh-adapter/working-activity/index.js'
 import { mergeActivityPreferences, readActivityConfig } from './activityPrefs.js'
 
 export * from 'dsh-working-activity'
@@ -40,5 +46,5 @@ export const apply = (ctx: MountedContext, config: Parameters<typeof mountedAppl
   // value wins, otherwise the file's feature switches, phrases, tok-per-sec
   // and work reminder reach the plugin, as they did when the line was folded
   // in-process.
-  mountedApply(ctx, { ...mergeActivityPreferences(config, readActivityConfig()), publish: false })
+  localizedApply(ctx, { ...mergeActivityPreferences(config, readActivityConfig()), publish: false })
 }

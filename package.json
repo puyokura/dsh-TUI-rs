@@ -523,7 +523,8 @@
     "supports-hyperlinks": "^5.1.0",
     "usehooks-ts": "^3.1.0",
     "ws": "^8.23.0",
-    "yaml": "^2.9.0"
+    "yaml": "^2.9.0",
+    "zod": "^4.4.3"
   },
   "optionalDependencies": {
     "sharp": "0.35.6"
@@ -630,8 +631,7 @@
     "tar": "^8.1.12",
     "tsx": "^4.0.0",
     "typescript": "^7.1.2",
-    "wrap-ansi": "10.0.2",
-    "zod": "^4.4.3"
+    "wrap-ansi": "10.0.2"
   },
   "dsh": {
     "bundle": {
