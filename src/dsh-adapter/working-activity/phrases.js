@@ -357,7 +357,7 @@ export const EN_RETRY_PHRASES = [
 ];
 /** Japanese retry phrases. */
 export const JA_RETRY_PHRASES = [
-    'レート制限中、少し待って再試行します', '拒否されたため間隔を空けて再試行します', '再試行しています', '429 のため少し休んで再試行します',
+    'レート制限中、少し待って再試行します', '拒否されたため間隔を空けて再試行します', '少し待ってから再試行します', '429 のため少し待って再試行します',
 ];
 /** Phrases while a tool is parked on the user's approval. */
 export const APPROVAL_PHRASES = [
@@ -369,7 +369,7 @@ export const EN_APPROVAL_PHRASES = [
 ];
 /** Japanese approval phrases. */
 export const JA_APPROVAL_PHRASES = [
-    '承認待ちです', '判断をお待ちしています', 'モデルがあなたの決定を待っています',
+    '承認待ちです', '判断をお待ちしています', 'あなたの判断をお待ちしています',
 ];
 /** Phrases while the host is compacting the context. */
 export const COMPACTION_START_PHRASES = [
@@ -381,7 +381,7 @@ export const EN_COMPACTION_START_PHRASES = [
 ];
 /** Japanese compaction-in-progress phrases. */
 export const JA_COMPACTION_START_PHRASES = [
-    'コンテキストを整理中…', '荷造り中…',
+    'コンテキストを整理中…', 'コンテキストを圧縮中…',
 ];
 /**
  * Pick the copy for one waiting reason, in the active language.

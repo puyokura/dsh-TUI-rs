@@ -28,10 +28,10 @@ export const SETTING_DEFINITIONS = {
   },
   'btw.contextBudget': {
     label: 'btw context budget',
-    descriptions: { zh: 'btw 上下文预算', ja: 'btw コンテキスト予算' },
+    descriptions: { zh: 'btw 上下文预算', ja: 'btw コンテキスト上限' },
     group: 'side-panel',
     hint: 'Total characters of recent Q/A pairs a /btw follow-up carries, 1000-200000 (default 24000). Whole older pairs drop first; the per-answer cap derives as min(8k, budget/2). The btw panel is enabled by default and can be changed in sidePanel.panels. Applies immediately.',
-    hintDescriptions: { zh: '追问携带的最近问答总字符预算，1000-200000（默认 24000）。超出时从最旧的整组开始裁剪；单条答案上限内部派生为 min(8k, 预算/2)。btw 面板默认启用，可在 sidePanel.panels 中调整。立即生效。', ja: '/btw の追加質問が持ち運ぶ最近の Q/A ペアの合計文字数、1000〜200000（既定 24000）。超過時は古い組から丸ごと落とします。回答ごとの上限は min(8k, 予算/2) として内部で算出。btw パネルは既定で有効で、sidePanel.panels で変更できます。即時反映。' },
+    hintDescriptions: { zh: '追问携带的最近问答总字符预算，1000-200000（默认 24000）。超出时从最旧的整组开始裁剪；单条答案上限内部派生为 min(8k, 预算/2)。btw 面板默认启用，可在 sidePanel.panels 中调整。立即生效。', ja: '/btw の追加質問が参照する最近の Q/A ペアの合計文字数、1000〜200000（既定 24000）。超過時は古いペアから丸ごと除外します。回答ごとの上限は min(8k, 上限/2) として内部で算出。btw パネルは既定で有効で、sidePanel.panels で変更できます。即時反映。' },
     kind: 'number',
   },
   'btw.contextTurns': {
@@ -39,7 +39,7 @@ export const SETTING_DEFINITIONS = {
     descriptions: { zh: 'btw 上下文轮数', ja: 'btw コンテキストターン数' },
     group: 'side-panel',
     hint: 'Completed Q/A pairs a /btw follow-up explicitly carries, 1-8 (default 4). Pairs beyond the window are omitted from the ask (the thread and the panel still keep them). The btw panel is enabled by default and can be changed in sidePanel.panels. Applies immediately.',
-    hintDescriptions: { zh: '追问显式携带的最近完成问答组数，1-8（默认 4）。窗口外的旧组不进请求（线程与面板仍保留全文）。btw 面板默认启用，可在 sidePanel.panels 中调整。立即生效。', ja: '/btw の追加質問が明示的に持ち運ぶ完了済み Q/A ペア数、1〜8（既定 4）。窓の外の組はリクエストに含まれません（スレッドとパネルには全文が残ります）。btw パネルは既定で有効で、sidePanel.panels で変更できます。即時反映。' },
+    hintDescriptions: { zh: '追问显式携带的最近完成问答组数，1-8（默认 4）。窗口外的旧组不进请求（线程与面板仍保留全文）。btw 面板默认启用，可在 sidePanel.panels 中调整。立即生效。', ja: '/btw の追加質問が明示的に引き継ぐ完了済み Q/A ペア数、1〜8（既定 4）。ウィンドウ外のペアはリクエストに含まれません（スレッドとパネルには全文が残ります）。btw パネルは既定で有効で、sidePanel.panels で変更できます。即時反映。' },
     kind: 'number',
   },
   'codeFrameStyle': {
@@ -47,7 +47,7 @@ export const SETTING_DEFINITIONS = {
     descriptions: { zh: '代码框样式', ja: 'コード枠' },
     group: 'rendering',
     hint: 'How fenced code blocks in replies frame themselves. Light (default): an open rail — corner + language label on top, a left rail with one padding column per row, no right wall or bottom edge (costs no extra height). Full: closes the box with a right wall that stays continuous across wrapped rows and a bottom edge under the block. Very narrow terminals always keep the plain fence, whatever this says. Applies immediately.',
-    hintDescriptions: { zh: '回复里代码块的边框形式。轻框（默认）：开放式栏杆——顶部角标加语言标签，每行左侧竖杆加一格内边距，无右墙无底边（不多占高度）。全框：封闭盒子——右墙在折行处保持连续，底部封边。终端太窄时恒为纯 fence（不受此设置影响）。立即生效。', ja: '返信内のコードブロックの枠の付け方。ライト（既定）：開放レール — 上部にコーナーと言語ラベル、各行に左レールと 1 列の余白、右壁と底辺はなし（高さを増やさない）。フル：右壁が折り返し行でも連続する閉じた箱で、底辺で閉じます。極端に狭いターミナルでは設定に関係なく常に素のフェンス。即時反映。' },
+    hintDescriptions: { zh: '回复里代码块的边框形式。轻框（默认）：开放式栏杆——顶部角标加语言标签，每行左侧竖杆加一格内边距，无右墙无底边（不多占高度）。全框：封闭盒子——右墙在折行处保持连续，底部封边。终端太窄时恒为纯 fence（不受此设置影响）。立即生效。', ja: '返信内のコードブロックの枠スタイル。ライト（既定）：開放レール — 上部にコーナーと言語ラベル、各行に左レールと 1 列の余白があり、右枠と下枠はありません（高さを増やさない）。フル：右枠が折り返し行でも連続する閉じた枠で、下枠で閉じます。極端に狭いターミナルでは設定に関係なく常に通常のコードブロックで表示します。即時反映。' },
     kind: 'select',
     options: [
       { value: 'light', label: 'Light rail', descriptions: { zh: '轻框（栏杆）', ja: 'ライト（レール）' } },
@@ -120,7 +120,7 @@ export const SETTING_DEFINITIONS = {
     descriptions: { zh: '图片底色', ja: '写真画像の背景' },
     group: 'rendering',
     hint: "What sits behind photos and illustrations in the chat. Transparent paints only the pixels of the image itself — the terminal background or wallpaper shows through at anti-aliased edges and transparent corners; Terminal colour composites onto the terminal background first, which keeps soft edges smooth (Sixel has no partial alpha). Applies immediately.",
-    hintDescriptions: { zh: '聊天里的照片/插图背后垫什么。透明：只画图片自己的像素，抗锯齿边缘和透明圆角处透出终端底色或壁纸；终端底色：先合成到终端背景色上，柔和边缘更平滑（Sixel 没有部分透明）。立即生效。', ja: 'チャット内の写真やイラストの背後に何を重ねるか。透明：画像自身のピクセルのみを描画し、アンチエイリアスされた縁や透明な角からターミナルの背景や壁紙が透けて見えます。ターミナル色：先にターミナルの背景色に合成するため、柔らかな縁が滑らかに保たれます（Sixel には部分的なアルファがありません）。即時反映。' },
+    hintDescriptions: { zh: '聊天里的照片/插图背后垫什么。透明：只画图片自己的像素，抗锯齿边缘和透明圆角处透出终端底色或壁纸；终端底色：先合成到终端背景色上，柔和边缘更平滑（Sixel 没有部分透明）。立即生效。', ja: 'チャット内の写真やイラストの背後に敷く背景。透明：画像自身のピクセルのみを描画し、アンチエイリアスされた縁や透明な角からターミナルの背景や壁紙が透けて見えます。ターミナル色：先にターミナルの背景色に合成するため、柔らかな縁が滑らかに保たれます（Sixel には半透明アルファがありません）。即時反映。' },
     kind: 'select',
     options: [
       { value: 'transparent', label: 'Transparent', descriptions: { zh: '透明（透出终端背景）', ja: '透明' } },
@@ -140,7 +140,7 @@ export const SETTING_DEFINITIONS = {
     descriptions: { zh: '后台任务分组', ja: 'ジョブカードのグループ化' },
     group: 'conversation',
     hint: 'Consecutive background-job cards render as one group with a summary header. Auto folds a run of 3+ once every job settled; Always folds any run of 2+ right away; Never keeps every card (click the header to fold one run by hand, Ctrl+O to expand all).',
-    hintDescriptions: { zh: '连续的后台任务卡渲染成一组并带汇总头。自动：整组落定且 3 个以上时折叠成一行；总是：2 个以上立即折叠；从不：每张卡都留着（点组头可手工折叠单组，Ctrl+O 展开全部）。', ja: '連続するバックグラウンドジョブのカードをまとめ、ヘッダー付きで表示。自動：全ジョブが落ち着いて 3 件以上なら折りたたみ。常時：2 件以上で即折りたたみ。しない：全カードを保持（ヘッダーをクリックして 1 組だけ手動で折りたたみ、Ctrl+O で全展開）。' },
+    hintDescriptions: { zh: '连续的后台任务卡渲染成一组并带汇总头。自动：整组落定且 3 个以上时折叠成一行；总是：2 个以上立即折叠；从不：每张卡都留着（点组头可手工折叠单组，Ctrl+O 展开全部）。', ja: '連続するバックグラウンドジョブのカードをまとめ、ヘッダー付きで表示。自動：全ジョブが完了して 3 件以上なら折りたたみ。常時：2 件以上で即折りたたみ。しない：全カードを保持（ヘッダーをクリックして 1 組だけ手動で折りたたみ、Ctrl+O で全展開）。' },
     kind: 'select',
     options: [
       { value: 'auto', label: 'Auto (3+ settled)', descriptions: { zh: '自动（落定 3 个以上）', ja: '自動（3 件以上で確定後）' } },
@@ -153,7 +153,7 @@ export const SETTING_DEFINITIONS = {
     descriptions: { zh: '从通知跳回', ja: '通知から復帰' },
     group: 'conversation',
     hint: 'On: the pane title gains a ` [dsh-tui:<16 hex>]` suffix, so clicking a completion, waiting-approval, waiting-question or plan-review notification for this session jumps per host — Windows Terminal returns to that pane with the keyboard focus, ready to type; the VS Code integrated terminal only brings its window to the front (restored first if minimized), without selecting a terminal — the terminal inside the window is left as it was; other hosts get a plain toast whose click does nothing. The first toast that can promise a jump also registers a per-user HKCU protocol key, and targets it cannot verify fall back to a plain toast. Off (default): the title stays unchanged and nothing is registered. Windows only; applies immediately.',
-    hintDescriptions: { zh: '开启后会改标题：窗格标题末尾追加 ` [dsh-tui:<16 位十六进制>]` 标记，点击本会话的完成、等待授权、等待回答或计划评审通知按宿主跳回——Windows Terminal 回到对应窗格并可直接键入；VS Code 集成终端只把窗口带到前台（先还原最小化），不选中终端——窗口里当前显示的终端保持不变；其它宿主发的是普通 toast、点击不动作。第一条能承诺跳回的 toast 还会注册当前用户的 HKCU 协议键，无法核验的目标降级为普通通知。关闭（默认）：标题保持原样，也不注册任何东西。仅 Windows；立即生效。', ja: 'オン：ペインタイトルに ` [dsh-tui:<16 桁の16進>]` が付き、このセッションの完了・承認待ち・質問待ち・計画レビュー通知をクリックするとホストに応じて復帰します — Windows Terminal は該当ペインに戻りキーボードフォーカスが入り、そのまま入力できます。VS Code 統合ターミナルはウィンドウを前面に出すだけ（最小化されていれば先に復元）で、ターミナルの選択は変えず、ウィンドウ内に表示中のターミナルはそのまま。その他のホストは通常のトーストでクリックしても何も起きません。ジャンプを約束できる最初のトーストはユーザーごとの HKCU プロトコルキーも登録し、検証できない対象は通常の通知に降格します。オフ（既定）：タイトルはそのまま、何も登録しません。Windows のみ。即時反映。' },
+    hintDescriptions: { zh: '开启后会改标题：窗格标题末尾追加 ` [dsh-tui:<16 位十六进制>]` 标记，点击本会话的完成、等待授权、等待回答或计划评审通知按宿主跳回——Windows Terminal 回到对应窗格并可直接键入；VS Code 集成终端只把窗口带到前台（先还原最小化），不选中终端——窗口里当前显示的终端保持不变；其它宿主发的是普通 toast、点击不动作。第一条能承诺跳回的 toast 还会注册当前用户的 HKCU 协议键，无法核验的目标降级为普通通知。关闭（默认）：标题保持原样，也不注册任何东西。仅 Windows；立即生效。', ja: 'オン：ペインタイトルに ` [dsh-tui:<16 桁の16進>]` が付き、このセッションの完了・承認待ち・質問待ち・計画レビュー通知をクリックするとホストに応じて復帰します — Windows Terminal は該当ペインに戻りキーボードフォーカスが入り、そのまま入力できます。VS Code 統合ターミナルはウィンドウを前面に出すだけ（最小化されていれば先に復元）で、ターミナルの選択は変えず、ウィンドウ内に表示中のターミナルはそのまま。その他のホストは通常のトーストでクリックしても何も起きません。ジャンプに対応した最初のトーストはユーザーごとの HKCU プロトコルキーも登録し、検証できない対象は通常の通知に切り替わります。オフ（既定）：タイトルはそのまま、何も登録しません。Windows のみ。即時反映。' },
     kind: 'boolean',
   },
   'lang': {
@@ -194,7 +194,7 @@ export const SETTING_DEFINITIONS = {
     descriptions: { zh: '公式图片大小', ja: '数式画像のサイズ' },
     group: 'math',
     hint: 'How large a display formula is set when it renders as an image (LaTeX math → Image, both on this page). Text size matches the body text; Large and Extra large set display math bigger, which also hands the terminal more device pixels for its strokes — the only sharpness lever a terminal image has. Inline formulas are unaffected: their single row of cells caps the resolution. Applies immediately.',
-    hintDescriptions: { zh: '块级公式渲染成图片时的大小（配合 LaTeX 公式的「图片」）。与正文同尺寸：和正文一样大；放大 / 更大：显示公式排得更大，终端也因此有更多像素画笔画，观感更锐利——这是终端图片唯一的清晰度杠杆。行内公式不受影响（只能占一行，像素上限被卡死）。立即生效。', ja: '表示数式を画像として描画するときの大きさ（LaTeX 数式 → 画像、どちらもこのページ）。本文サイズ：本文と同じ大きさ。大 / 特大：表示数式を大きく組み、ターミナルにも描画用のデバイスピクセルが増えるため、よりシャープに見えます — ターミナル画像で唯一の鮮明度のレバー。インライン数式は対象外（1 行のセル数が解像度の上限）。即時反映。' },
+    hintDescriptions: { zh: '块级公式渲染成图片时的大小（配合 LaTeX 公式的「图片」）。与正文同尺寸：和正文一样大；放大 / 更大：显示公式排得更大，终端也因此有更多像素画笔画，观感更锐利——这是终端图片唯一的清晰度杠杆。行内公式不受影响（只能占一行，像素上限被卡死）。立即生效。', ja: '表示数式を画像として描画するときの大きさ（LaTeX 数式 → 画像、どちらもこのページ）。本文サイズ：本文と同じ大きさ。大 / 特大：表示数式を大きく描画し、ターミナルにも描画用のデバイスピクセルが増えるため、よりシャープに見えます — ターミナル画像で鮮明さを高める唯一の手段です。インライン数式は対象外（1 行のセル数が解像度の上限）。即時反映。' },
     kind: 'select',
     options: [
       { value: 'auto', label: 'Text size', descriptions: { zh: '与正文同尺寸', ja: '本文サイズ' } },
@@ -221,7 +221,7 @@ export const SETTING_DEFINITIONS = {
     descriptions: { zh: 'Mermaid 图表', ja: 'Mermaid 図' },
     group: 'rendering',
     hint: 'Render ```mermaid fences in replies as box-drawing diagrams (flowchart, sequence, state, class, ER, pie, mindmap, timeline, gitGraph). Diagrams wider than the terminal, or of an unsupported type, keep the fenced source. Applies immediately. On by default.',
-    hintDescriptions: { zh: '把回复中的 ```mermaid 代码块画成字符图（flowchart、sequence、state、class、ER、pie、mindmap、timeline、gitGraph）。比终端宽或类型不支持的图保留源码。立即生效。默认开启。', ja: '返信内の ```mermaid フェンスを罫線図として描画（flowchart、sequence、state、class、ER、pie、mindmap、timeline、gitGraph）。ターミナルより広い図や非対応の種類はフェンスのソースのまま。即時反映。既定はオン。' },
+    hintDescriptions: { zh: '把回复中的 ```mermaid 代码块画成字符图（flowchart、sequence、state、class、ER、pie、mindmap、timeline、gitGraph）。比终端宽或类型不支持的图保留源码。立即生效。默认开启。', ja: '返信内の ```mermaid コードブロックを罫線図として描画（flowchart、sequence、state、class、ER、pie、mindmap、timeline、gitGraph）。ターミナルより広い図や非対応の種類はコードブロックのソースのまま。即時反映。既定はオン。' },
     kind: 'boolean',
   },
   'minimal': {
@@ -245,7 +245,7 @@ export const SETTING_DEFINITIONS = {
     descriptions: { zh: '通知方式', ja: '通知方法' },
     group: 'conversation',
     hint: 'Auto uses a native toast in local Windows sessions and the client terminal protocol over SSH. Ghostty/WezTerm use OSC 777, Kitty OSC 99, and iTerm2/Warp OSC 9 with a title prefix; other terminals ring the bell. Explicit Windows uses a toast on the Windows host, including over SSH. The first toast registers a per-user HKCU ID and can take about 3 seconds. It yields for DSH sessions with an enabled, active cc-dsh-notifier for completions, approvals and questions; a plan review never yields. A failed toast falls back to the bell. Terminal settings still apply; tmux OSC notifications need allow-passthrough. Applies immediately.',
-    hintDescriptions: { zh: '自动：Windows 本地会话用系统 toast，SSH 会话改走客户端终端协议。Ghostty/WezTerm 用 OSC 777，Kitty 用 OSC 99，iTerm2/Warp 用带标题前缀的 OSC 9，其他终端响铃。显式 Windows 仍在 Windows 主机弹窗，包括 SSH。首次 toast 会注册当前用户的 HKCU 标识，约延迟 3 秒；DSH 会话遇到已启用、正在运行的 cc-dsh-notifier 时，完成、审批与提问让位，计划评审不让位；弹窗失败回落响铃。实际效果依终端设置；tmux 的 OSC 通知需 allow-passthrough。立即生效。', ja: '自動：Windows のローカルセッションではネイティブトースト、SSH ではクライアントのターミナルプロトコル。Ghostty/WezTerm は OSC 777、Kitty は OSC 99、iTerm2/Warp はタイトル接頭辞付きの OSC 9、その他のターミナルはベル。Windows を明示すると SSH 経由でも Windows ホストでトースト。最初のトーストはユーザーごとの HKCU ID を登録し、3 秒ほどかかることがあります。DSH セッションで有効かつ稼働中の cc-dsh-notifier がある場合、完了・承認・質問では譲り、計画レビューは譲りません。トースト失敗時はベルにフォールバック。実際の挙動はターミナル設定次第で、tmux の OSC 通知には allow-passthrough が必要。即時反映。' },
+    hintDescriptions: { zh: '自动：Windows 本地会话用系统 toast，SSH 会话改走客户端终端协议。Ghostty/WezTerm 用 OSC 777，Kitty 用 OSC 99，iTerm2/Warp 用带标题前缀的 OSC 9，其他终端响铃。显式 Windows 仍在 Windows 主机弹窗，包括 SSH。首次 toast 会注册当前用户的 HKCU 标识，约延迟 3 秒；DSH 会话遇到已启用、正在运行的 cc-dsh-notifier 时，完成、审批与提问让位，计划评审不让位；弹窗失败回落响铃。实际效果依终端设置；tmux 的 OSC 通知需 allow-passthrough。立即生效。', ja: '自動：Windows のローカルセッションではネイティブトースト、SSH ではクライアントのターミナルプロトコル。Ghostty/WezTerm は OSC 777、Kitty は OSC 99、iTerm2/Warp はタイトル接頭辞付きの OSC 9、その他のターミナルはベル。Windows を明示すると SSH 経由でも Windows ホストでトースト。最初のトーストはユーザーごとの HKCU ID を登録し、3 秒ほどかかることがあります。DSH セッションで有効かつ稼働中の cc-dsh-notifier がある場合、完了・承認・質問ではそちらを優先し、計画レビューでは優先しません。トースト失敗時はベルにフォールバック。実際の挙動はターミナル設定次第で、tmux の OSC 通知には allow-passthrough が必要。即時反映。' },
     kind: 'select',
     options: [
       { value: 'auto', label: 'Auto', descriptions: { zh: '自动', ja: '自動' } },
@@ -281,15 +281,15 @@ export const SETTING_DEFINITIONS = {
     descriptions: { zh: '打开会话时自动总结', ja: '開いたときの自動要約' },
     group: 'conversation',
     hint: 'On: opening/resuming a session automatically summarizes its recent activity into a dim line at the bottom of the transcript (hover/click to view or apply the suggested title). Off: use /recap manually.',
-    hintDescriptions: { zh: '开启：打开/恢复会话时自动把最近活动总结成一行灰字显示在会话底部（可悬停/点击查看或应用建议标题）；关闭：手动使用 /recap。', ja: 'オン：セッションを開く／復元すると、最近の活動をトランスクリプト下部に薄い 1 行で自動要約（ホバー／クリックで表示、提案タイトルを適用可）。オフ：/recap を手動で使います。' },
+    hintDescriptions: { zh: '开启：打开/恢复会话时自动把最近活动总结成一行灰字显示在会话底部（可悬停/点击查看或应用建议标题）；关闭：手动使用 /recap。', ja: 'オン：セッションを開く／復元すると、最近の活動をトランスクリプト下部に薄い 1 行で自動要約（ホバー／クリックで表示、タイトル案を適用可）。オフ：/recap を手動で使います。' },
     kind: 'boolean',
   },
   'scrollGutter': {
     label: 'Transcript gutter',
-    descriptions: { zh: '转录边栏', ja: 'トランスクリプトの余白' },
+    descriptions: { zh: '转录边栏', ja: 'トランスクリプトのガター' },
     group: 'appearance',
     hint: 'Right gutter of the fullscreen transcript: per-turn timeline ticks, a proportional scrollbar, or nothing.',
-    hintDescriptions: { zh: '全屏转录区右侧边栏：按轮次的时间线节点、比例滚动条，或留空。', ja: '全画面トランスクリプト右側の余白：ターンごとのタイムライン目盛り、比率スクロールバー、またはなし。' },
+    hintDescriptions: { zh: '全屏转录区右侧边栏：按轮次的时间线节点、比例滚动条，或留空。', ja: '全画面トランスクリプト右端のガター：ターンごとのタイムライン目盛り、比例スクロールバー、または非表示。' },
     kind: 'select',
     options: [
       { value: 'timeline', label: 'Turn timeline', descriptions: { zh: '轮次时间线', ja: 'ターンタイムライン' } },
@@ -302,7 +302,7 @@ export const SETTING_DEFINITIONS = {
     descriptions: { zh: '启动时展开侧栏', ja: '起動時にサイドパネルを開く' },
     group: 'side-panel',
     hint: 'Whether a session opens with the sidebar already expanded (Ctrl+B or /panel toggles it any time). Off by default, so the upgrade leaves the layout exactly as it was until asked; the in-session toggle is not persisted. Applies immediately.',
-    hintDescriptions: { zh: '打开会话时侧栏是否已展开（随时可用 Ctrl+B 或 /panel 切换）。默认关闭，升级后界面与原来完全一致，除非主动开启；会话内的切换不会写回设置。立即生效。', ja: 'セッションを開いたときサイドバーが既に展開されているか（Ctrl+B か /panel でいつでも切り替え）。既定はオフで、アップグレード後も頼むまでレイアウトは従来どおり。セッション内の切り替えは永続化されません。即時反映。' },
+    hintDescriptions: { zh: '打开会话时侧栏是否已展开（随时可用 Ctrl+B 或 /panel 切换）。默认关闭，升级后界面与原来完全一致，除非主动开启；会话内的切换不会写回设置。立即生效。', ja: 'セッションを開いたときサイドバーが既に展開されているか（Ctrl+B か /panel でいつでも切り替え）。既定はオフで、アップグレード後も明示的に有効にするまでレイアウトは従来どおりです。セッション内の切り替えは永続化されません。即時反映。' },
     kind: 'boolean',
   },
   'sidePanel.panels': {
@@ -310,7 +310,7 @@ export const SETTING_DEFINITIONS = {
     descriptions: { zh: '启用的面板', ja: '有効なパネル' },
     group: 'side-panel',
     hint: 'Default `*` shows every panel — the built-ins plus plugin panels registered later. Unticking a checkbox writes an explicit list: from then on a panel registered after the fact stays off until ticked (an unlisted registered panel shows unchecked, an unlisted well-formed id stays as a checked placeholder). Temporary panels show their title and a run-local number; their checkboxes affect this run only and are never saved, and an old actN placeholder must be removed and the current panel selected again. The Advanced row edits the raw list (`*` = all, persistent ids only). Applies immediately.',
-    hintDescriptions: { zh: '默认 `*` 显示全部面板——内置面板加上之后注册的插件面板。取消勾选会写成显式列表：此后新注册的面板保持关闭，直到勾选（已注册但未列出的面板显示为未勾选；未列出但格式合法的 id 仍保留为已勾选占位行）。临时面板显示标题和本次运行编号，其勾选只影响当前运行、不保存；旧 actN 占位项应移除后重新选择当前面板。「高级」行编辑原始列表（`*` = 全部，仅持久 id）。立即生效。', ja: '既定の `*` は全パネルを表示 — 内蔵パネルと後から登録されたプラグインパネル。チェックを外すと明示的なリストが書かれ、以後に登録されたパネルはチェックするまでオフのまま（未登録パネルは未チェックで表示、未記載でも形式が正しい id はチェック済みのプレースホルダーとして残る）。一時パネルはタイトルと実行内の番号を表示し、チェックは今回の実行にのみ効いて保存されません。古い actN プレースホルダーは削除して現在のパネルを選び直してください。「詳細」行では生のリストを編集（`*` = 全部、永続 id のみ）。即時反映。' },
+    hintDescriptions: { zh: '默认 `*` 显示全部面板——内置面板加上之后注册的插件面板。取消勾选会写成显式列表：此后新注册的面板保持关闭，直到勾选（已注册但未列出的面板显示为未勾选；未列出但格式合法的 id 仍保留为已勾选占位行）。临时面板显示标题和本次运行编号，其勾选只影响当前运行、不保存；旧 actN 占位项应移除后重新选择当前面板。「高级」行编辑原始列表（`*` = 全部，仅持久 id）。立即生效。', ja: '既定の `*` は全パネルを表示 — 組み込みパネルと後から登録されたプラグインパネル。チェックを外すと明示的なリストとして保存され、以後に登録されたパネルはチェックするまでオフのまま（一覧にない登録済みパネルは未チェックで表示、一覧になくても形式が正しい id はチェック済みのプレースホルダーとして残る）。一時パネルはタイトルと実行内の番号を表示し、チェックは今回の実行にのみ効いて保存されません。古い actN プレースホルダーは削除して現在のパネルを選び直してください。「詳細」行では元のリストを直接編集（`*` = 全部、永続 id のみ）。即時反映。' },
     kind: 'text',
   },
   'sidePanel.ratio': {
@@ -326,7 +326,7 @@ export const SETTING_DEFINITIONS = {
     descriptions: { zh: '分栏布局', ja: '分割レイアウト' },
     group: 'side-panel',
     hint: 'Master switch of the split layout: on (default) Ctrl+B and /panel open the side column next to the chat; off makes both fall back to the fullscreen panels. Applies immediately.',
-    hintDescriptions: { zh: '分栏总开关：开启（默认）时 Ctrl+B 与 /panel 在聊天右侧展开侧栏；关闭时两者都退回整屏面板。立即生效。', ja: '分割レイアウトのマスタースイッチ。オン（既定）では Ctrl+B と /panel がチャットの右にサイド列を開きます。オフでは両方とも全画面パネルに戻ります。即時反映。' },
+    hintDescriptions: { zh: '分栏总开关：开启（默认）时 Ctrl+B 与 /panel 在聊天右侧展开侧栏；关闭时两者都退回整屏面板。立即生效。', ja: '分割レイアウトのマスタースイッチ。オン（既定）では Ctrl+B と /panel がチャットの右にサイドパネルを開きます。オフでは両方とも全画面パネルに戻ります。即時反映。' },
     kind: 'boolean',
   },
   'smoothStreaming': {
@@ -524,7 +524,7 @@ export const SETTING_DEFINITIONS = {
     descriptions: { zh: '通知', ja: '通知' },
     group: 'conversation',
     hint: 'Control the system notifications for task completion, a tool approval waiting on you, a question waiting for your answer, and a plan review waiting for your decision. Task completion: the title is dsh-TUI · Task complete; the body previews the latest reply as one plain-text line (Markdown formatting removed, up to 200 characters); no reply shows only the title. Tool approval: the title is dsh-TUI · Approval needed; the body carries the session name, the tool name and the host-provided reason (normalized to one line and length-capped; the model\'s justification can appear verbatim, and the tool call\'s arguments are never read). Waiting question: the title is dsh-TUI · Waiting for your answer; the body carries the first question\'s header and question, never the options or detail (every questionnaire - including local wizard and sign-in prompts - uses the same notice; the 0.2.2 approval-intent asks do too; a subagent\'s question stays in the panel in this release). Plan review: the title is dsh-TUI · Plan review; the body carries the question header and question, never the plan or its options, and it is the one notice that does not yield to an external notifier. A queued native toast is dropped when the switch turns off, the session changes, or the wait is resolved. Delivery follows the notification method setting; when a native toast cannot be delivered, the bell rings instead. Levels: When unfocused (default) notifies only while the terminal is unfocused; Always also notifies while focused or when focus reporting is unavailable; Off disables all four. Replay, cancellation and errors stay quiet. Applies immediately.',
-    hintDescriptions: { zh: '控制任务完成、等待工具授权、等待回答的提问与等待决策的计划评审时的系统通知。任务完成：标题为「dsh-TUI · 任务已完成」，正文显示本轮回复的单行纯文本摘要（去掉 Markdown 样式，最多 200 字符），没有回复时只显示标题。等待授权：标题为「dsh-TUI · 等待授权」，正文只含会话名、工具名与宿主给出的理由（已归一化并限长，模型写的理由会原样出现；不读取工具调用的参数）。等待提问：标题为「dsh-TUI · 等待回答」，正文为首个问题的标题与问题本身，不含选项与详情（模型提问与本地向导/登录等经问卷面板的提问都算；上游 0.2.2 的 approval intent 提问按这条提醒；子代理的提问本版只进面板）。计划评审：标题为「dsh-TUI · 计划评审」，正文只含问题标题与问题本身、不含整份计划与选项，且是唯一不让位给外部通知插件的一类。排队中的原生 toast 在开关关闭、会话切换或对应等待已处理时取消。投递方式由通知方式（notificationMethod）设置决定；原生 toast 投不出去时回落到响铃。档位：「仅失焦时」（默认）只在终端失去焦点时通知；「总是」在终端聚焦或不支持焦点报告时也通知；「关闭」四类都不通知。回放、取消和失败不通知。立即生效。', ja: 'タスク完了、ツール承認待ち、回答待ちの質問、判断待ちの計画レビューに関するシステム通知を制御します。タスク完了：タイトルは「dsh-TUI · タスク完了」、本文は最新の応答を 1 行のプレーンテキストで要約します（Markdown の装飾を除去、最大 200 文字）。応答がない場合はタイトルのみ表示します。ツール承認：タイトルは「dsh-TUI · 承認待ち」、本文にはセッション名、ツール名、ホストが示す理由のみを含みます（1 行に正規化し長さを制限。モデルが書いた理由はそのまま現れ、ツール呼び出しの引数は読みません）。質問：タイトルは「dsh-TUI · 回答待ち」、本文は最初の質問のタイトルと質問本文のみで、選択肢と詳細は含みません（モデルの質問と、ローカルウィザードやログインなど質問パネル経由の質問も対象。上流 0.2.2 の approval intent による質問はこの通知で扱います。サブエージェントの質問は本バージョンではパネルのみ）。計画レビュー：タイトルは「dsh-TUI · 計画レビュー」、本文は問題のタイトルと問題本文のみで、計画全体と選択肢は含まず、外部通知プラグインに譲らない唯一の種類です。キュー中のネイティブ toast は、スイッチを切ったとき、セッションを切り替えたとき、対応する待機が処理されたときにキャンセルします。配信方法は通知方法（notificationMethod）設定で決まります。ネイティブ toast を配信できない場合はベルにフォールバックします。段階：「フォーカス外のみ」（既定）はターミナルがフォーカスを失ったときだけ通知します。「常に」はターミナルにフォーカスがある場合やフォーカスレポート非対応の場合も通知します。「オフ」は 4 種類とも通知しません。再生、キャンセル、失敗は通知しません。すぐに反映されます。' },
+    hintDescriptions: { zh: '控制任务完成、等待工具授权、等待回答的提问与等待决策的计划评审时的系统通知。任务完成：标题为「dsh-TUI · 任务已完成」，正文显示本轮回复的单行纯文本摘要（去掉 Markdown 样式，最多 200 字符），没有回复时只显示标题。等待授权：标题为「dsh-TUI · 等待授权」，正文只含会话名、工具名与宿主给出的理由（已归一化并限长，模型写的理由会原样出现；不读取工具调用的参数）。等待提问：标题为「dsh-TUI · 等待回答」，正文为首个问题的标题与问题本身，不含选项与详情（模型提问与本地向导/登录等经问卷面板的提问都算；上游 0.2.2 的 approval intent 提问按这条提醒；子代理的提问本版只进面板）。计划评审：标题为「dsh-TUI · 计划评审」，正文只含问题标题与问题本身、不含整份计划与选项，且是唯一不让位给外部通知插件的一类。排队中的原生 toast 在开关关闭、会话切换或对应等待已处理时取消。投递方式由通知方式（notificationMethod）设置决定；原生 toast 投不出去时回落到响铃。档位：「仅失焦时」（默认）只在终端失去焦点时通知；「总是」在终端聚焦或不支持焦点报告时也通知；「关闭」四类都不通知。回放、取消和失败不通知。立即生效。', ja: 'タスク完了、ツール承認待ち、回答待ちの質問、判断待ちの計画レビューに関するシステム通知を制御します。タスク完了：タイトルは「dsh-TUI · タスク完了」、本文は最新の応答を 1 行のプレーンテキストで要約します（Markdown の装飾を除去、最大 200 文字）。応答がない場合はタイトルのみ表示します。ツール承認：タイトルは「dsh-TUI · 承認待ち」、本文にはセッション名、ツール名、ホストが示す理由のみを含みます（1 行に正規化し長さを制限。モデルが書いた理由はそのまま現れ、ツール呼び出しの引数は読みません）。質問：タイトルは「dsh-TUI · 回答待ち」、本文は最初の質問のタイトルと質問本文のみで、選択肢と詳細は含みません（モデルの質問と、ローカルウィザードやログインなど質問パネル経由の質問も対象。上流 0.2.2 の approval intent による質問はこの通知で扱います。サブエージェントの質問は本バージョンではパネルのみ）。計画レビュー：タイトルは「dsh-TUI · 計画レビュー」、本文は質問のタイトルと質問本文のみで、計画全体と選択肢は含まず、外部通知プラグインを優先しない唯一の種類です。キュー中のネイティブ toast は、スイッチを切ったとき、セッションを切り替えたとき、対応する待機が処理されたときにキャンセルします。配信方法は通知方法（notificationMethod）設定で決まります。ネイティブ toast を配信できない場合はベルにフォールバックします。段階：「フォーカス外のみ」（既定）はターミナルがフォーカスを失ったときだけ通知します。「常に」はターミナルにフォーカスがある場合やフォーカスレポート非対応の場合も通知します。「オフ」は 4 種類とも通知しません。リプレイ、キャンセル、失敗は通知しません。すぐに反映されます。' },
     kind: 'select',
     options: [
       { value: 'unfocused', label: 'When unfocused', descriptions: { zh: '仅失焦时', ja: 'フォーカス外のみ' } },
@@ -557,7 +557,7 @@ export const SETTING_DEFINITIONS = {
     descriptions: { zh: '工具卡背景', ja: 'ツールカードの背景' },
     group: 'appearance',
     hint: 'Choose whether tool-call cards add no, subtle, or strong background emphasis; also applies when expanded. A `present` delivery card always keeps its own face — warm when None, violet when Subtle/Strong — except in the Minimal UI.',
-    hintDescriptions: { zh: '选择工具调用卡片不添加、轻微或明显的背景强调；展开后也生效。`present` 交付卡始终保留自己的底色——无背景时暖橙，轻微/明显时紫罗兰——极简界面除外。', ja: 'ツール呼び出しカードに背景の強調を付けないか、弱くするか、強くするかを選択します。展開時にも適用されます。`present` の配布カードは常に独自の配色を保ちます——なしなら暖色系、弱め/強めなら紫系——ただしミニマル UI を除きます。' },
+    hintDescriptions: { zh: '选择工具调用卡片不添加、轻微或明显的背景强调；展开后也生效。`present` 交付卡始终保留自己的底色——无背景时暖橙，轻微/明显时紫罗兰——极简界面除外。', ja: 'ツール呼び出しカードに背景の強調を付けないか、弱くするか、強くするかを選択します。展開時にも適用されます。`present` の受け渡しカードは常に独自の配色を保ちます——なしなら暖色系、弱め/強めなら紫系——ただしミニマル UI を除きます。' },
     kind: 'select',
     options: [
       { value: 'none', label: 'None', descriptions: { zh: '无', ja: 'なし' } },
@@ -570,7 +570,7 @@ export const SETTING_DEFINITIONS = {
     descriptions: { zh: '回合用量行', ja: 'ターン使用量の行' },
     group: 'rendering',
     hint: 'Show the quiet right-aligned ledger that closes each turn (tokens in/out, cache split, span, retries). Off by default — the /tokens and /status commands and the footer token hover keep reporting the same numbers either way.',
-    hintDescriptions: { zh: '在每回合末尾显示安静的右对齐用量小记（输入/输出、缓存分段、耗时、重试）。默认关闭——无论开关，/tokens、/status 与底栏 token 悬停都照常报告同样数字。', ja: '各ターンの終わりに、右寄せの控えめな使用量台帳（入力/出力 Token、キャッシュ内訳、所要時間、リトライ）を表示します。既定はオフです。オンの有無にかかわらず、/tokens・/status コマンドとフッターの Token ホバーは同じ数値を報告します。' },
+    hintDescriptions: { zh: '在每回合末尾显示安静的右对齐用量小记（输入/输出、缓存分段、耗时、重试）。默认关闭——无论开关，/tokens、/status 与底栏 token 悬停都照常报告同样数字。', ja: '各ターンの終わりに、右寄せの控えめな使用量サマリー（入力/出力 Token、キャッシュ内訳、所要時間、リトライ）を表示します。既定はオフです。オン・オフにかかわらず、/tokens・/status コマンドとフッターの Token ホバーは同じ数値を報告します。' },
     kind: 'boolean',
   },
   'whale': {
@@ -594,7 +594,7 @@ export const SETTING_DEFINITIONS = {
     descriptions: { zh: '鲸鱼娘闲置动画（欢迎期）', ja: 'クジラ娘の待機アニメ（ウェルカム期）' },
     group: 'splash',
     hint: 'Welcome-phase idle behaviors: after the intro the whale flutters its fins, thumps its tail, and dozes off when idle; clicking wakes a dozing whale and pops a heart. The first agent turn freezes it to the static standard frame.',
-    hintDescriptions: { zh: '欢迎期闲置行为：开屏后鲸鱼娘摆鱼鳍、偶尔拍尾巴，空闲会睡着冒 Z；点击唤醒睡着的鲸鱼娘并冒爱心。开始第一个任务后定格为静态标准帧。', ja: 'ウェルカム期の待機動作：イントロ後にクジラ娘がヒレを動かし、ときどき尾を叩き、アイドル時には眠って Z を出します。眠っているクジラ娘をクリックすると起こしてハートを出します。最初のタスクを開始すると標準の静止フレームに固定されます。' },
+    hintDescriptions: { zh: '欢迎期闲置行为：开屏后鲸鱼娘摆鱼鳍、偶尔拍尾巴，空闲会睡着冒 Z；点击唤醒睡着的鲸鱼娘并冒爱心。开始第一个任务后定格为静态标准帧。', ja: 'ウェルカム期の待機動作：イントロ後にクジラ娘がヒレを動かし、ときどき尾を振り、アイドル時には眠って Z を出します。眠っているクジラ娘をクリックすると起きてハートを出します。最初のタスクを開始すると標準の静止フレームに固定されます。' },
     kind: 'boolean',
   },
 } satisfies Record<string, SettingDefinition>
@@ -783,14 +783,14 @@ export const SHORTCUT_FIELD_META: Record<ShortcutActionId, { label: string; zh: 
   },
   star: {
     label: 'One-key star shortcut',
-    zh: '一键 star 快捷键', ja: 'ワンクリック Star のショートカット',
+    zh: '一键 star 快捷键', ja: 'ワンキーでスターを付けるショートカット',
     hintEn: d => `Star the project via the gh CLI (same action as /star and the splash line's click). Default: ${d}.`,
     hintZh: d => `用 gh 给项目点 star（与 /star、开屏标语点击同一个动作）。默认 ${d}。`,
     hintJa: d => `gh CLI でプロジェクトにスターを付けます（/star とスプラッシュのリンクと同じ操作）。既定: ${d}。`,
   },
   undo: {
     label: 'Draft undo shortcut',
-    zh: '草稿撤销快捷键', ja: '下書き取り消しショートカット',
+    zh: '草稿撤销快捷键', ja: '下書きを元に戻すショートカット',
     hintEn: d => `Undo the prompt draft one word-level step at a time (text, caret and images together). Draft-only: submitted or history-recalled text is out of scope (Esc Esc rewinds turns, Ctrl+R recalls history). Default: ${d}.`,
     hintZh: d => `按词撤销输入框草稿（文本、光标、图片一起回退）。只作用于草稿：提交或用历史召回后不可撤销；与 Esc Esc 回溯、Ctrl+R 历史召回不是一回事。默认 ${d}。`,
     hintJa: d => `入力下書きを語単位で 1 段ずつ元に戻します（テキスト、カーソル、画像をまとめて）。下書き専用: 送信済みや履歴から呼び出したテキストは対象外（Esc Esc はターンの巻き戻し、Ctrl+R は履歴呼び出し）。既定: ${d}。`,

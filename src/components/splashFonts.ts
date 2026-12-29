@@ -438,7 +438,7 @@ export function resolveSplashTitleFont(
  * 进这里，它们只在各自日期覆盖（见 `pickSplashFont` 的调用方）。
  */
 const SPLASH_FONT_TABLE: Record<SplashFontId, SplashFont> = {
-  bold: font('bold', { zh: '加粗（基准款）', ja: 'ボールド（基準）', en: 'Bold (base)', glyphs: BOLD_GLYPHS, fallback: BOLD_FALLBACK }),
+  bold: font('bold', { zh: '加粗（基准款）', ja: 'ボールド（標準）', en: 'Bold (base)', glyphs: BOLD_GLYPHS, fallback: BOLD_FALLBACK }),
   square: font('square', { zh: '方角实心', ja: 'スクエア（実線）', en: 'Square solid', glyphs: applyTable(BOLD_GLYPHS, SQUARE), fallback: applyRows(BOLD_FALLBACK, SQUARE) }),
   bevel: font('bevel', { zh: '半立体', ja: 'ベベル', en: 'Bevel', glyphs: applyTable(BOLD_GLYPHS, BEVEL), fallback: applyRows(BOLD_FALLBACK, BEVEL) }),
   wide: font('wide', { zh: '宽体', ja: 'ワイド', en: 'Wide', glyphs: applyTable(BOLD_GLYPHS, WIDE), fallback: applyRows(BOLD_FALLBACK, WIDE) }),

@@ -208,7 +208,7 @@ export function webSettingsSections(ctx: ServiceLookup, namespaces: readonly Set
       path: ['fetchApiKey'], label: 'Fetch API key', zh: '抓取 API 密钥', ja: 'フェッチ API キー',
       hint: 'Paste the key for the Fetch endpoint (its fetchApiKeyEnv reference, or the active DeepSeek API-key route reference when it shares the Search key). Saved keys are never displayed.',
       hintZh: '粘贴抓取端点所用密钥（fetchApiKeyEnv 引用；与搜索共用密钥时跟随当前路由引用），保存后不再显示原值。',
-      hintJa: '取得エンドポイントのキーを貼り付けてください（fetchApiKeyEnv の参照、検索キーを共有する場合は現在のルート参照に従います）。保存したキーは表示されません。',
+      hintJa: 'フェッチエンドポイントのキーを貼り付けてください（fetchApiKeyEnv の参照、検索キーを共有する場合は現在のルート参照に従います）。保存したキーは表示されません。',
       ns: apiNs, owner: apiOwner, ref: fetchRef,
     })
   // Only a base layer that pins a provider hides Automatic: the settings

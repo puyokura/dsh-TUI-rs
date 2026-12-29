@@ -34,7 +34,7 @@ const dict = {
     'narrate-instruction': {
         zh: '[状态栏] 你有一个状态栏展示给用户。【必须】在每个步骤/子任务开始时（不只是调用工具前），在回复正文的最前面单独写一行：⏵ 你在做的具体事情（不超过20字），然后换行继续正常回复。整轮回复只写一行 ⏵，不要重复。信息为主——让人一眼知道你在干什么，风格自然、可以带点俏皮。例：⏵ 修复登录页样式、⏵ 查一下报错原因、⏵ 给补丁跑个验证。切换任务时必须更新。',
         en: '[Status line] You have a status line visible to the user. [Required] At the start of each step or subtask (not only before tool calls), write exactly one standalone line at the very beginning of your response: ⏵ a concrete description of what you are doing (20 words max), then continue with the normal response on the next line. Write only one ⏵ line per response and do not repeat it. Prioritize information so the user can understand the current work at a glance; keep the style natural and optionally playful. Examples: ⏵ Fixing the login page styles, ⏵ Investigating the error, ⏵ Running validation for the patch. Update it when the task changes.',
-        ja: '[状態欄] ユーザーに表示されるステータス行があります。【必須】各ステップ/サブタスクの開始時に（ツール呼び出し前だけでなく）、応答本文の先頭に単独の1行で「⏵ 今やっている具体的なこと（20文字以内）」を書いてから、次の行に通常の応答を続けてください。1回の応答で ⏵ 行は1行だけにし、繰り返さないでください。情報を優先し、一目で現在の作業が分かるようにしてください。文体は自然で、少し遊び心があっても構いません。例：⏵ ログイン画面のスタイルを修正、⏵ エラー原因を調査、⏵ パッチの検証を実行。タスクが変わったら必ず更新してください。',
+        ja: '[ステータス行] ユーザーに表示されるステータス行があります。【必須】各ステップ/サブタスクの開始時に（ツール呼び出し前だけでなく）、応答本文の先頭に単独の1行で「⏵ 今やっている具体的なこと（20文字以内）」を書いてから、次の行に通常の応答を続けてください。1回の応答で ⏵ 行は1行だけにし、繰り返さないでください。情報を優先し、一目で現在の作業が分かるようにしてください。文体は自然で、少し遊び心があっても構いません。例：⏵ ログイン画面のスタイルを修正、⏵ エラー原因を調査、⏵ パッチの検証を実行。タスクが変わったら必ず更新してください。',
     },
     // ── status-line structural copy ─────────────────────────────────────
     /** Plain (non-playful) phase labels. */

@@ -74,7 +74,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'keys-ctrl-g',
     group: 'keys',
-    zh: 'Ctrl+G 用 $VISUAL/$EDITOR 编辑器编辑当前输入', ja: 'Ctrl+G で $VISUAL/$EDITOR のエディタで現在の入力を編集',
+    zh: 'Ctrl+G 用 $VISUAL/$EDITOR 编辑器编辑当前输入', ja: 'Ctrl+G で、現在の入力を $VISUAL/$EDITOR エディタで編集',
     en: 'Ctrl+G edits your input in the $VISUAL/$EDITOR editor',
   },
   {
@@ -110,7 +110,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'keys-ctrl-p',
     group: 'keys',
-    zh: 'Ctrl+P 切换启动时的上下文加载面板', ja: 'Ctrl+P で起動時に読み込まれたコンテキストパネルを切り替え',
+    zh: 'Ctrl+P 切换启动时的上下文加载面板', ja: 'Ctrl+P で、起動時の読み込み済みコンテキストパネルを切り替え',
     en: 'Ctrl+P toggles the startup loaded-context panel',
   },
   {
@@ -152,7 +152,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'keys-paste',
     group: 'keys',
-    zh: 'Ctrl+V 或 Alt+V 粘贴文本、文件路径或图片附件；/settings 可改快捷键', ja: 'Ctrl+V または Alt+V でテキスト・ファイルパス・画像添付を貼り付け。/settings でキー割り当てを変更可能',
+    zh: 'Ctrl+V 或 Alt+V 粘贴文本、文件路径或图片附件；/settings 可改快捷键', ja: 'Ctrl+V または Alt+V でテキスト・ファイルパス・画像を貼り付け。/settings でキー割り当てを変更可能',
     en: 'Ctrl+V or Alt+V pastes text, file paths, or image attachments; remappable in /settings',
   },
   {
@@ -218,7 +218,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'keys-composer-fold',
     group: 'keys',
-    zh: '粘贴大段（≥6 行或 ≥600 字）折成 ▸ 小条，点它或 Esc 展开；Enter 提交的还是全文', ja: '大きな貼り付け（6行以上または600文字以上）は ▸ の小さな断片に折りたたまれる。クリックか Esc で展開、Enter で全文送信',
+    zh: '粘贴大段（≥6 行或 ≥600 字）折成 ▸ 小条，点它或 Esc 展开；Enter 提交的还是全文', ja: '大きな貼り付け（6行以上または600文字以上）は ▸ のチップに折りたたまれる。クリックか Esc で展開、Enter で全文送信',
     en: 'Big pastes (≥6 lines or ≥600 chars) fold into a ▸ chip; click or Esc expands, Enter sends it all',
   },
   {
@@ -268,7 +268,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'cmd-btw',
     group: 'commands',
-    zh: '/btw 侧问：不打断主回合、不留历史', ja: '/btw は余談の質問：ターンを中断せず、履歴にも残らない',
+    zh: '/btw 侧问：不打断主回合、不留历史', ja: '/btw はサブ質問：ターンを中断せず、履歴にも残らない',
     en: '/btw asks aside: no interruption, no history',
   },
   {
@@ -388,7 +388,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'cmd-init',
     group: 'commands',
-    zh: '/init 一键创建 AGENTS.md 项目规则', ja: '/init で AGENTS.md のプロジェクトルールを一括作成',
+    zh: '/init 一键创建 AGENTS.md 项目规则', ja: '/init で AGENTS.md のプロジェクトルールを作成',
     en: '/init creates AGENTS.md project rules',
   },
   {
@@ -480,7 +480,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'flow-session-park',
     group: 'workflow',
-    zh: '切换会话只是停放（先放一边），回合照跑不打断；被其他 TUI 终端占用的会标红、进不去', ja: 'セッションの切り替えは一時停止するだけ（ターンは動き続ける）。他の TUI が使用中のセッションは赤くなり入れない',
+    zh: '切换会话只是停放（先放一边），回合照跑不打断；被其他 TUI 终端占用的会标红、进不去', ja: 'セッションの切り替えは脇に置くだけ（ターンは動き続ける）。他の TUI が使用中のセッションは赤く表示され、入れない',
     en: 'Switching a session just parks it (the turn keeps running); a session held elsewhere turns red',
   },
   {
@@ -752,13 +752,13 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'disp-gutter',
     group: 'display',
-    zh: '转录边栏三选一：轮次时间线 / 滚动条 / 隐藏；滚动条能直接拖', ja: 'トランスクリプトの余白：タイムライン / スクロールバー / 非表示。スクロールバーはドラッグでそのまま動かせます',
+    zh: '转录边栏三选一：轮次时间线 / 滚动条 / 隐藏；滚动条能直接拖', ja: 'トランスクリプトのガター：タイムライン / スクロールバー / 非表示。スクロールバーはドラッグで動かせます',
     en: 'Transcript gutter: timeline, scrollbar or hidden; drag the scrollbar to scroll',
   },
   {
     id: 'disp-mermaid',
     group: 'display',
-    zh: '回复里的 ```mermaid 代码块直接画成字符图，/settings 里可关', ja: '返信内の ```mermaid フェンスは文字図として描画されます。切り替えは /settings',
+    zh: '回复里的 ```mermaid 代码块直接画成字符图，/settings 里可关', ja: '返信内の ```mermaid コードブロックは罫線図として描画されます。切り替えは /settings',
     en: '```mermaid fences in replies are drawn as character diagrams; toggle in /settings',
   },
   {
@@ -886,7 +886,7 @@ export const TIPS: readonly Tip[] = [
   {
     id: 'pit-safe-mode',
     group: 'pitfalls',
-    zh: 'dsh 异常退出会提示进入 dsh-tui safe：只读诊断 + 干净救援 profile', ja: 'dsh が異常終了すると dsh-tui safe への案内が表示されます。読み取り専用の診断とクリーンな救援プロファイルを提供します',
+    zh: 'dsh 异常退出会提示进入 dsh-tui safe：只读诊断 + 干净救援 profile', ja: 'dsh が異常終了すると dsh-tui safe への案内が表示されます。読み取り専用の診断とクリーンなレスキュープロファイルが利用できます',
     en: 'When dsh exits badly, dsh-tui safe offers read-only diagnostics and a clean rescue profile',
   },
   {

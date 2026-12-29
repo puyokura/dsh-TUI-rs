@@ -316,7 +316,8 @@ const MSG = {
   profileExited: {
     en: code => `[dsh-tui] dsh profile exited with code ${code}. Run it directly for diagnostics:\n  dsh --profile ${PROFILE}`,
     zh: code => `[dsh-tui] dsh profile 已退出（退出码 ${code}）。可直接运行以下命令查看诊断：\n  dsh --profile ${PROFILE}`,
-    ja: code => `[dsh-tui] dsh profile が終了しました（終了コード ${code}）。診断には直接実行してください：\n  dsh --profile ${PROFILE}`,
+    ja: code => `[dsh-tui] dsh profile が終了しました（終了コード ${code}）。診断するには直接実行してください：\n` +
+      `  dsh --profile ${PROFILE}`,
   },
   // 裸 --resume / -c / --continue 派生不出目标（roadmap §6 第 11 条，B-2a）：以前
   // 这里不设 env，再把 --continue 交给下游＝静默冷启动。恢复语义要求明确报错并非零
@@ -416,8 +417,8 @@ const MSG = {
       `  ${path}\n` +
       `  dsh はこのファイルをすべての profile に適用するため、ここが壊れていると\n` +
       `  レスキューも壊れます — 「クリーン」を証明できず、このランチャーは YAML を\n` +
-      `  解析せず、合成結果も取得できません。ご自身でファイルを移動または修正して\n` +
-      `  （安全モードは読み取り専用）から再試行してください。`,
+      `  解析しないため合成結果も確認できません。安全モードは読み取り専用のため、\n` +
+      `  ご自身でファイルを移動または修正してから再試行してください。`,
   },
   safeRescueUnrecognized: {
     en: path =>
@@ -474,7 +475,7 @@ const MSG = {
       `  ${path}\n` +
       `  dsh はこのファイルを bundle 層の後に profile へ合成しますが、このランチャーは\n` +
       `  YAML を解析せず、合成結果も取得できないため「クリーン」を証明できません。\n` +
-      `  ご自身でファイルを空にする（または移動する）と再試行してください。`,
+      `  ご自身でファイルを空にするか別の場所へ移動してから、再試行してください。`,
   },
   safeRescueStray: {
     en: (path, stray) =>
@@ -513,7 +514,9 @@ const MSG = {
       `[dsh-tui] 无法删除半装的 profile：\n  ${path}\n  ${reason}\n` +
       `  请自行删除后重试。`,
     ja: (path, reason) =>
-      `[dsh-tui] 中途半端にインストールされた profile を削除できません：\n  ${path}\n  ${reason}\n` +
+      `[dsh-tui] 中途半端にインストールされた profile を削除できませんでした：\n` +
+      `  ${path}\n` +
+      `  ${reason}\n` +
       `  ご自身で削除してから再試行してください。`,
   },
   safeMenuLabels: {
@@ -605,7 +608,7 @@ const MSG = {
       notReadyReason: 'profile が未準備（未インストールまたは不完全）',
       uninstallThird: '  # サードパーティ製プラグインを削除（1 つずつ）：',
       nothingThird: '  # 削除できるサードパーティの直接依存はありません',
-      reinstallTui: '  # TUI を再インストール/整合（バージョンは dsh-tui doctor で確認）：',
+      reinstallTui: '  # TUI を再インストール／バージョンを揃える（バージョンは dsh-tui doctor で確認）：',
       versionPlaceholder: '<バージョン>',
       diagnostics: '  # 環境診断：',
       globalUpgrade: '  # ランチャーが古い場合のグローバルアップグレード：',
@@ -673,13 +676,13 @@ const MSG = {
       pnpmUnsupported: v => `${v} はインストールに非対応です。pnpm ${MIN_INSTALL_PNPM_MAJOR}+ が必要です：  npm install -g pnpm`,
       pnpmUnknown: `pnpm のバージョンを判定できません — インストールには pnpm ${MIN_INSTALL_PNPM_MAJOR}+ が必要です：  npm install -g pnpm`,
       profileMissing: '未インストール — `dsh-tui` を一度実行すると自動作成されます',
-      aligned: '整合済み',
-      profileNewer: v => `profile が新しい — ランチャーを整合してください：  npm install -g ${PACKAGE}@${v}`,
-      profileOlder: v => `profile が古い — 整合してください：  dsh plugin --profile ${PROFILE} add ${PACKAGE}@${v}`,
+      aligned: '同期済み',
+      profileNewer: v => `profile が新しい — ランチャーのバージョンを揃えてください：  npm install -g ${PACKAGE}@${v}`,
+      profileOlder: v => `profile が古い — バージョンを揃えてください：  dsh plugin --profile ${PROFILE} add ${PACKAGE}@${v}`,
       launcherFilesOutOfSync: (file, v, pm) =>
         `ランチャーのファイル ${file} が同期されていません — \`dsh-tui update\`（または \`${launchInstallCommand(pm, v)}\`）を実行してください`,
       profileFileMissing: (file, v) =>
-        `profile のファイル ${file} がありません — 整合してください：  dsh plugin --profile ${PROFILE} add ${PACKAGE}@${v}`,
+        `profile のファイル ${file} がありません — バージョンを揃えてください：  dsh plugin --profile ${PROFILE} add ${PACKAGE}@${v}`,
       profileFileStale: (file, v) =>
         `profile のファイル ${file} がランチャーのコピーより古い — profile を再インストールしてください：  dsh plugin --profile ${PROFILE} add ${PACKAGE}@${v}`,
       filesDifferUnknown: (file, v) =>
@@ -740,14 +743,11 @@ const MSG = {
 ` +
       `  -h, --help             显示本帮助（不修改当前安装）`,
     ja:
-      `使い方：dsh-tui|dst update [help|--help|-h]
-
-` +
-      `TUI profile、dsh エンジン、グローバルランチャーを 1 つのセットとして整合します。
-
-` +
-      `オプション：
-` +
+      `使い方：dsh-tui|dst update [help|--help|-h]\n` +
+      `\n` +
+      `TUI profile、dsh エンジン、グローバルランチャーを一括で揃えます。\n` +
+      `\n` +
+      `オプション：\n` +
       `  -h, --help             このヘルプを表示（インストールは変更しません）`,
   },
   updateUnknownArg: {
@@ -829,18 +829,20 @@ const MSG = {
       `前置 DSH 选项（如 --dump-config、--patch <路径>）原样转发。\n` +
       `其余参数交给 \`dsh --profile ${PROFILE}\` 中的应用。`,
     ja:
-      `使い方：dsh-tui|dst [コマンド] [オプション] [パス1 [パス2 ...]] [プロンプト]\n\n` +
+      `使い方：dsh-tui|dst [コマンド] [オプション] [パス1 [パス2 ...]] [プロンプト]\n` +
+      `\n` +
       `コマンド：\n` +
       `  run / -p              非対話で単一の DSH タスクを実行（dst cli --help）\n` +
       `  cli <コマンド>         独立した自動化 CLI と管理コマンド\n` +
       `  dsh <引数...>          公式 DSH CLI の引数をそのまま転送\n` +
-      `  update                 TUI、dsh エンジン、グローバルランチャーを一括で整合\n` +
+      `  update                 TUI、dsh エンジン、グローバルランチャーを一括で揃える\n` +
       `  migrate [agent]        claude-code/codex/omp/zcode/grok-build の会話を移行（--dry-run でプレビュー）\n` +
       `  doctor                 起動前の環境チェック（dsh/pnpm/profile/キー）\n` +
       `  safe                   安全モード：読み取り専用の診断、一覧、修復ガイダンス\n` +
       `  safe --rescue          クリーンなレスキュープロファイルを作成/検証（ターミナルでは起動します）\n` +
       `  version                ランチャーと profile のバージョンを表示\n` +
-      `  help                   このヘルプを表示\n\n` +
+      `  help                   このヘルプを表示\n` +
+      `\n` +
       `オプション：\n` +
       `  --resume [id]          前回（または指定 id）のセッションを再開\n` +
       `  -c, --continue         --resume と同じ\n` +
@@ -848,11 +850,12 @@ const MSG = {
       `                         （acp-agy, acp-opencode, acp-gemini, acp-qwen, acp-pi）、\n` +
       `                         カスタム ACP（~/.dsh-tui/acp-backends.json）、またはインストール済みのプラグインバックエンド\n` +
       `                         （dsh 以外のバックエンドは実験的）\n` +
-      `  -- <プロンプト...>   残りの引数をリテラルのプロンプトとして扱う\n` +
+      `  -- <プロンプト...>   残りの引数をそのままプロンプト文字列として扱う\n` +
       `  <パス1|URL>            このディレクトリ（またはワークスペース URI）を主ディレクトリとして開く\n` +
       `  [パス2 ...]            同じワークスペースの追加ディレクトリ。最初のプロンプト語または -- より前にあり、\n` +
-      `                         既存のディレクトリである間だけ収集\n\n` +
-      `パス2 以上を渡すと、そのワークスペースのディレクトリを [パス1, パス2, ...] に完全に同期します（指定されなかった保存済みの追加ディレクトリは削除されます）。パスを 1 つだけ、または渡さない場合は既存の追加ディレクトリを維持します。ディレクトリ引数は既存のディレクトリである必要があります。絶対パス、~/・./・../ のいずれかで始まる値、または空白を含まず / か \\ を含む値はパスとして扱い、存在しない・ディレクトリでないパスは起動前に拒否されます。それ以外の既存ディレクトリでない値（空白を含むプロンプト文 "fix src/index.ts" など）は最初のプロンプトを開始し、-- 以降はすべてリテラルのプロンプトになります。\n` +
+      `                         既存のディレクトリである間だけ収集\n` +
+      `\n` +
+      `パス2 以上を渡すと、そのワークスペースのディレクトリを [パス1, パス2, ...] に完全に同期します（指定されなかった保存済みの追加ディレクトリは削除されます）。パスを 1 つだけ渡す場合、または渡さない場合は既存の追加ディレクトリを維持します。ディレクトリ引数は既存のディレクトリである必要があります。絶対パス、~/・./・../ のいずれかで始まる値、または空白を含まず / か \\ を含む値はパスとして扱い、存在しない・ディレクトリでないパスは起動前に拒否されます。それ以外の既存ディレクトリでない値（空白を含むプロンプト文 "fix src/index.ts" など）は最初のプロンプトを開始し、-- 以降はすべてそのままプロンプト文字列になります。\n` +
       `先頭の DSH オプション（例：--dump-config、--patch <パス>）はそのまま転送されます。\n` +
       `その他の引数は \`dsh --profile ${PROFILE}\` のアプリに渡されます。`,
   },
