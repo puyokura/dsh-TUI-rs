@@ -33,7 +33,7 @@ export const JA_WAITING_PHRASES = [
     'モデルを呼び出し中…', 'モデルの応答待ち', 'もうすぐ返ってきます', '少し待ってね', 'モデル起動中',
     '応答を準備中', 'モデルが考えています', 'もうすぐ返答が届きます', '待機中', 'モデルの応答を待っています',
     'まもなく開始', 'モデルの準備待ち', 'モデルに問い合わせ中', 'ちょっと待って', 'もうすぐ応答が来ます',
-    'モデル：今いきます', '応答待ちです', 'もう少しで届きます', '順番待ちです', 'モデルが準備中',
+    'モデル:今いきます', '応答待ちです', 'もう少しで届きます', '順番待ちです', 'モデルが準備中',
 ];
 
 export const JA_ACTION_MAP = [
@@ -44,14 +44,14 @@ export const JA_ACTION_MAP = [
     { test: /^(grep|rg|search|search_in_files|ffgrep)$/i, actions: ['検索中', '一致箇所を検索', 'キーワード検索', '探しています'] },
     { test: /^(find|glob|fffind)$/i, actions: ['ファイルを探索', '場所を確認', '候補を検索', '探しています'] },
     { test: /^(ls|list_dir|list)$/i, actions: ['一覧を確認', 'ディレクトリを表示', '中身を確認', '一覧を取得中'] },
-    { test: /^(web_search|search_web|brave|tavily|exa|search-layer)$/i, actions: ['Web 検索中', '情報を検索', 'ネットを確認', '検索しています'] },
-    { test: /^(web_fetch|fetch|fetch_content|get_search_content|batch_web_fetch)$/i, actions: ['ページを取得', '内容を取得中', 'Web を確認', '読み込み中'] },
-    { test: /^(mcp)/i, actions: ['MCP を呼び出し', 'ツールを呼び出し', '外部サービスを確認', 'MCP を実行中'] },
+    { test: /^(web_search|search_web|brave|tavily|exa|search-layer)$/i, actions: ['Web検索中', '情報を検索', 'ネットを確認', '検索しています'] },
+    { test: /^(web_fetch|fetch|fetch_content|get_search_content|batch_web_fetch)$/i, actions: ['ページを取得', '内容を取得中', 'Webを確認', '読み込み中'] },
+    { test: /^(mcp)/i, actions: ['MCPを呼び出し', 'ツールを呼び出し', '外部サービスを確認', 'MCPを実行中'] },
     { test: /^(recall)$/i, actions: ['記憶を検索', '思い出し中', '記録を確認', '過去の記録を確認'] },
     { test: /^(subagent|agent|task)$/i, actions: ['サブエージェントを起動', 'タスクを委譲', '並行作業中', '作業を依頼中'] },
-    { test: /^(todo|manage_todo_list)$/i, actions: ['タスクを整理', 'リストを更新', 'TODO を確認', '進捗を記録'] },
+    { test: /^(todo|manage_todo_list)$/i, actions: ['タスクを整理', 'リストを更新', 'TODOを確認', '進捗を記録'] },
     { test: /^(browser|chrome|playwright|agent_browser|chrome_devtools)/i, actions: ['ブラウザを操作', 'ページを確認', '画面を操作中', 'ブラウザ作業中'] },
-    { test: /^(git|gh|github)/i, actions: ['Git を操作', 'Git コマンド実行中', '履歴を確認', 'リポジトリ操作中'] },
+    { test: /^(git|gh|github)/i, actions: ['Gitを操作', 'Gitコマンド実行中', '履歴を確認', 'リポジトリ操作中'] },
     { test: /^(notebook|jupyter)/i, actions: ['ノートを記録', 'セルを実行', 'ノートブック操作', '記録中'] },
     { test: /^(ctx_execute|ctx_execute_file|ctx_batch_execute)$/i, actions: ['スニペットを実行', 'コードを実行', '計算中', 'バッチ実行中'] },
     { test: /^(ctx_search|ctx_index|ctx_fetch_and_index)$/i, actions: ['コンテキストを検索', '索引を確認', '記録を検索', '検索中'] },
@@ -65,12 +65,12 @@ export const JA_FALLBACK_ACTIONS = ['作業中', '呼び出し中', '実行中',
 export const JA_FAIL_PHRASES = ['失敗しました', 'うまくいきませんでした', 'エラーになりました', 'やり直しが必要です', '途中で止まりました'];
 export const JA_DONE_PHRASES = ['完了しました', '終わりました', 'できました', 'すんなり完了', 'お待たせしました'];
 export const JA_NIGHT_PHRASES = ['深夜作業中', '夜も進めています', '静かに作業中', '夜間モード', '遅くまでお疲れさま'];
-export const JA_RARE_PHRASES = ['SSR！レア枠が出ました', '隠しフレーズを発見！', '当たり！激レア演出です', '伝説のドロップ！', 'レア度 MAX！お見事'];
+export const JA_RARE_PHRASES = ['SSR!レア枠が出ました', '隠しフレーズを発見!', '当たり!激レア演出です', '伝説のドロップ!', 'レア度MAX!お見事'];
 export const JA_WEEKEND_PHRASES = ['週末も作業中', '休日作業中', '週末モード', '休日もコツコツ進行中', '週末お疲れさま'];
 export const JA_LUNAR_NEW_YEAR_PHRASES = ['明けましておめでとうございます', 'お正月も作業中', '今年もよろしくお願いします', '新春作業中'];
 export const JA_CONTINUE_PHRASES = ['続けます', '再開しました', '続きを進めます', 'もう一度いきます', 'さあ、続きから'];
 export const JA_COMPACT_PHRASES = ['履歴を整理しました', 'コンテキストを圧縮しました', 'すっきりまとめました', '空きスペースができました', '少し軽くなりました'];
-export const JA_OVERFLOW_PHRASES = ['容量いっぱいです！', 'もう入りきりません！', '上限を超えました！', '長すぎます、あふれそう！'];
+export const JA_OVERFLOW_PHRASES = ['容量いっぱいです!', 'もう入りきりません!', '上限を超えました!', '長すぎます、あふれそう!'];
 export const JA_COMPACT_RETRY_PHRASES = ['もう一度やり直します', '気を取り直して再開します', 'さあ、続きを再実行します'];
 export const JA_TOOL_OPENING_PHRASES = ['では始めます', '作業に入ります', '実行します', '取りかかります'];
 
@@ -87,15 +87,15 @@ export const JA_HOLIDAY_PHRASES = {
 };
 
 export const JA_MODEL_QUIPS = {
-    claude: ['Claude に切り替えました', 'Claude が担当します', 'Claude 実行中'],
-    gpt: ['GPT に切り替えました', 'GPT が担当します', 'GPT 実行中'],
-    grok: ['Grok に切り替えました', 'Grok が担当します', 'Grok 実行中'],
-    gemini: ['Gemini に切り替えました', 'Gemini が担当します', 'Gemini 実行中'],
-    deepseek: ['DeepSeek に切り替えました', 'DeepSeek が担当します', 'DeepSeek 実行中'],
-    haiku: ['Haiku で軽快に', 'Haiku が担当します', 'Haiku 実行中'],
-    sonnet: ['Sonnet に切り替えました', 'Sonnet が担当します', 'Sonnet 実行中'],
-    opus: ['Opus に切り替えました', 'Opus が担当します', 'Opus 実行中'],
-    flash: ['Flash で高速に', 'Flash が担当します', 'Flash 実行中'],
-    pro: ['Pro でじっくり', 'Pro が担当します', 'Pro 実行中'],
-    mini: ['Mini で軽く', 'Mini が担当します', 'Mini 実行中'],
+    claude: ['Claudeに切り替えました', 'Claudeが担当します', 'Claude実行中'],
+    gpt: ['GPTに切り替えました', 'GPTが担当します', 'GPT実行中'],
+    grok: ['Grokに切り替えました', 'Grokが担当します', 'Grok実行中'],
+    gemini: ['Geminiに切り替えました', 'Geminiが担当します', 'Gemini実行中'],
+    deepseek: ['DeepSeekに切り替えました', 'DeepSeekが担当します', 'DeepSeek実行中'],
+    haiku: ['Haikuで軽快に', 'Haikuが担当します', 'Haiku実行中'],
+    sonnet: ['Sonnetに切り替えました', 'Sonnetが担当します', 'Sonnet実行中'],
+    opus: ['Opusに切り替えました', 'Opusが担当します', 'Opus実行中'],
+    flash: ['Flashで高速に', 'Flashが担当します', 'Flash実行中'],
+    pro: ['Proでじっくり', 'Proが担当します', 'Pro実行中'],
+    mini: ['Miniで軽く', 'Miniが担当します', 'Mini実行中'],
 };

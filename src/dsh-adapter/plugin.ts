@@ -2767,7 +2767,7 @@ export async function apply(ctx: Context, runtimeConfig: RuntimeConfig<Config>, 
           label: terminalImagesDisabledByEnv ? 'Image previews (forced off)' : 'Terminal image previews',
           descriptions: {
             zh: terminalImagesDisabledByEnv ? '图片预览（环境强制关闭）' : '终端图片预览',
-            ja: terminalImagesDisabledByEnv ? '画像プレビュー（環境で強制無効）' : 'ターミナル画像プレビュー',
+            ja: terminalImagesDisabledByEnv ? '画像プレビュー(環境で強制無効)' : 'ターミナル画像プレビュー',
           },
           hint: terminalImagesDisabledByEnv
             ? 'Checkbox saves your preference. Relaunch without DSH_TUI_DISABLE_TERMINAL_IMAGES to enable previews.'
@@ -2777,8 +2777,8 @@ export async function apply(ctx: Context, runtimeConfig: RuntimeConfig<Config>, 
               ? '勾选框保存预览偏好；移除 DSH_TUI_DISABLE_TERMINAL_IMAGES 后重新启动才能显示图片。'
               : '在支持的终端中预览图片。修改后用 /restart 生效；不影响向模型发送图片。',
             ja: terminalImagesDisabledByEnv
-              ? 'チェックボックスはプレビュー設定を保存します。画像を表示するには DSH_TUI_DISABLE_TERMINAL_IMAGES を外して再起動してください。'
-              : '対応ターミナルで画像をプレビューします。変更後は /restart で適用されます。モデルへの画像送信には影響しません。',
+              ? 'チェックボックスはプレビュー設定を保存します。画像を表示するにはDSH_TUI_DISABLE_TERMINAL_IMAGESを外して再起動してください。'
+              : '対応ターミナルで画像をプレビューします。変更後は /restartで適用されます。モデルへの画像送信には影響しません。',
           },
           format(value: unknown): string {
             // The editor toggles this value; runtime overrides must not replace the preference.
@@ -2894,9 +2894,9 @@ export async function apply(ctx: Context, runtimeConfig: RuntimeConfig<Config>, 
           ...settingField('imageTextFallback'),
           ...(imageTextFallbackDisabledByEnv ? {
             label: 'Character-cell image thumbnails (forced off)',
-            descriptions: { zh: '无图形协议缩略图（环境强制关闭）', ja: '文字セル画像サムネイル（強制オフ）' },
+            descriptions: { zh: '无图形协议缩略图（环境强制关闭）', ja: '文字セル画像サムネイル(強制オフ)' },
             hint: 'Checkbox saves your preference. Relaunch without DSH_TUI_IMAGE_TEXT_FALLBACK=0 to enable half-block thumbnails.',
-            hintDescriptions: { zh: '勾选框保存偏好；移除 DSH_TUI_IMAGE_TEXT_FALLBACK=0 后重新启动才会生效。', ja: 'チェックボックスで設定を保存します。DSH_TUI_IMAGE_TEXT_FALLBACK=0 を外して再起動すると、ハーフブロックのサムネイルが有効になります。' },
+            hintDescriptions: { zh: '勾选框保存偏好；移除 DSH_TUI_IMAGE_TEXT_FALLBACK=0 后重新启动才会生效。', ja: 'チェックボックスで設定を保存します。DSH_TUI_IMAGE_TEXT_FALLBACK=0を外して再起動すると、ハーフブロックのサムネイルが有効になります。' },
           } : {}),
           format(value: unknown): string {
             // Unset in settings.yaml: the effective default is on.

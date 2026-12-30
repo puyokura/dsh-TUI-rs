@@ -121,7 +121,7 @@ export function brandThemeFor(brand: Brand, themeName: ThemeName): string | unde
  *  `\n` 分隔，渲染层按行拆开居中。 */
 export const BRAND_TAGLINE: Readonly<Record<Brand, { readonly zh: string; readonly en: string; readonly ja: string }>> = Object.freeze({
   deepseek: Object.freeze({ zh: '', ja: '', en: '' }),
-  codex: Object.freeze({ zh: '用 Codex 构建一切', ja: 'Codex で何でも作る', en: 'Build anything with Codex' }),
+  codex: Object.freeze({ zh: '用 Codex 构建一切', ja: 'Codexで何でも作る', en: 'Build anything with Codex' }),
   claude: Object.freeze({ zh: '创造精彩，守护关键。', ja: '心躍るものを作り、\n大切なものを守る。', en: "Create what's exciting.\nMaintain what's essential." }),
 })
 
@@ -131,10 +131,10 @@ export const BRAND_SETTING_OPTIONS: readonly {
   readonly label: string
   readonly descriptions: { readonly zh: string; readonly ja: string }
 }[] = [
-  { value: 'auto', label: 'Follow backend (default)', descriptions: { zh: '跟随后端（默认）', ja: 'バックエンドに従う（既定）' } },
-  { value: 'deepseek', label: 'DeepSeek (mist blue)', descriptions: { zh: 'DeepSeek（雾蓝）', ja: 'DeepSeek（ミストブルー）' } },
-  { value: 'claude', label: 'Claude Code (orange)', descriptions: { zh: 'Claude Code（橙）', ja: 'Claude Code（オレンジ）' } },
-  { value: 'codex', label: 'Codex (lavender)', descriptions: { zh: 'Codex（薰衣草紫）', ja: 'Codex（ラベンダー）' } },
+  { value: 'auto', label: 'Follow backend (default)', descriptions: { zh: '跟随后端（默认）', ja: 'バックエンドに従う(デフォルト)' } },
+  { value: 'deepseek', label: 'DeepSeek (mist blue)', descriptions: { zh: 'DeepSeek（雾蓝）', ja: 'DeepSeek(ミストブルー)' } },
+  { value: 'claude', label: 'Claude Code (orange)', descriptions: { zh: 'Claude Code（橙）', ja: 'Claude Code(オレンジ)' } },
+  { value: 'codex', label: 'Codex (lavender)', descriptions: { zh: 'Codex（薰衣草紫）', ja: 'Codex(ラベンダー)' } },
 ]
 
 // ── 品牌的运行时镜像（ThemeProvider 在 Chat 外层，拿不到 channel prop） ──────

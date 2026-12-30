@@ -357,7 +357,7 @@ export const EN_RETRY_PHRASES = [
 ];
 /** Japanese retry phrases. */
 export const JA_RETRY_PHRASES = [
-    'レート制限中、少し待って再試行します', '拒否されたため間隔を空けて再試行します', '少し待ってから再試行します', '429 のため少し待って再試行します',
+    'レート制限中、少し待って再試行します', '拒否されたため間隔を空けて再試行します', '少し待ってから再試行します', '429のため少し待って再試行します',
 ];
 /** Phrases while a tool is parked on the user's approval. */
 export const APPROVAL_PHRASES = [

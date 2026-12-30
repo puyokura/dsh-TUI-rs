@@ -911,16 +911,16 @@ export class ActivityTracker {
             badges.push(`ctx ${percent}%${marker}`);
         }
         if (this.hudOn('jobs') && this.jobs.size > 0) {
-            badges.push(zh ? `${this.jobs.size} 任务` : ja ? `${this.jobs.size} ジョブ` : `${this.jobs.size} job${this.jobs.size === 1 ? '' : 's'}`);
+            badges.push(zh ? `${this.jobs.size} 任务` : ja ? `${this.jobs.size}ジョブ` : `${this.jobs.size} job${this.jobs.size === 1 ? '' : 's'}`);
         }
         if (this.hudOn('todos') && this.todoTotal > 0) {
-            badges.push(zh ? `${this.todoDone}/${this.todoTotal} 待办` : ja ? `${this.todoDone}/${this.todoTotal} タスク` : `${this.todoDone}/${this.todoTotal} todo`);
+            badges.push(zh ? `${this.todoDone}/${this.todoTotal} 待办` : ja ? `${this.todoDone}/${this.todoTotal}タスク` : `${this.todoDone}/${this.todoTotal} todo`);
         }
         if (this.hudOn('team') && teamActive > 0) {
-            badges.push(zh ? `${teamActive} 团队` : ja ? `${teamActive} チーム` : `${teamActive} team`);
+            badges.push(zh ? `${teamActive} 团队` : ja ? `${teamActive}チーム` : `${teamActive} team`);
         }
         else if (this.hudOn('subagents') && this.subagents.size > 0) {
-            badges.push(zh ? `${this.subagents.size} 子代理` : ja ? `${this.subagents.size} サブエージェント` : `${this.subagents.size} sub`);
+            badges.push(zh ? `${this.subagents.size} 子代理` : ja ? `${this.subagents.size}サブエージェント` : `${this.subagents.size} sub`);
         }
         if (this.hudOn('team') && this.teamTasks.size > 0) {
             let done = 0;
@@ -933,12 +933,12 @@ export class ActivityTracker {
                     done += 1;
             }
             if (total > 0) {
-                badges.push(zh ? `${done}/${total} 团队任务` : ja ? `${done}/${total} チームタスク` : `${done}/${total} team ${total === 1 ? 'task' : 'tasks'}`);
+                badges.push(zh ? `${done}/${total} 团队任务` : ja ? `${done}/${total}チームタスク` : `${done}/${total} team ${total === 1 ? 'task' : 'tasks'}`);
             }
         }
         if (this.hudOn('goal') && this.goal !== undefined && this.goal.phase !== 'complete') {
             const rounds = this.goal.maxRounds > 0 ? `${this.goal.rounds}/${this.goal.maxRounds}` : `${this.goal.rounds}`;
-            badges.push(zh ? `目标 ${rounds}` : ja ? `ゴール ${rounds}` : `goal ${rounds}`);
+            badges.push(zh ? `目标 ${rounds}` : ja ? `ゴール${rounds}` : `goal ${rounds}`);
         }
         if (this.hudOn('plan') && this.planActive) {
             badges.push(zh ? '计划' : ja ? 'プラン' : 'plan');
@@ -946,7 +946,7 @@ export class ActivityTracker {
         if (this.hudOn('queue')) {
             const queued = this.queueNextTurn + this.queueNextStep;
             if (queued > 0)
-                badges.push(zh ? `+${queued} 排队` : ja ? `+${queued} 待機` : `+${queued} queued`);
+                badges.push(zh ? `+${queued} 排队` : ja ? `+${queued}待機` : `+${queued} queued`);
         }
         // The line is shared by TUI, WebUI, and GUI: keep the suffix scannable.
         return badges.slice(0, phase === 'done' ? 5 : 4).join(' · ');

@@ -491,7 +491,7 @@ export function createAuxiliaryModels(deps: AuxiliaryModelsDeps): AuxiliaryModel
         id: RECAP_SECTION_ID,
         ns: settingsNamespace,
         title: 'Session recap',
-        descriptions: { zh: '会话回顾（Recap）', ja: 'セッション振り返り（Recap）' },
+        descriptions: { zh: '会话回顾（Recap）', ja: 'セッション振り返り(Recap)' },
         page: AUXILIARY_MODELS_PAGE,
         fields: [
           {
