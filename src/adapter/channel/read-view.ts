@@ -4,7 +4,12 @@
  * Rows are mutable while the channel reduces live events, but renderer-facing
  * snapshots are not. The reducer marks a row when it changes so a later read
  * can retain every untouched immutable row from the preceding revision.
+ * Row arrays keep the revision in a non-enumerable symbol property (one
+ * defineProperty per array, then direct assignments); row objects use a
+ * WeakMap so they gain no own property.
  */
+const DIRTY_REVISION: unique symbol = Symbol('dsh-tui.readDirty')
+type DirtyCarrier = { [DIRTY_REVISION]?: number }
 const dirtyRevisions = new WeakMap<object, number>()
 /**
  * Projection brands distinguish inert immutable data from a graph containing
@@ -15,7 +20,36 @@ const projectedValues = new WeakMap<object, boolean>()
 let nextDirtyRevision = 1
 
 export function markChannelReadDirty(value: object): void {
+  if (Array.isArray(value)) {
+    const array = value as DirtyCarrier
+    if (array[DIRTY_REVISION] === undefined) {
+      Object.defineProperty(value, DIRTY_REVISION, {
+        value: nextDirtyRevision++,
+        writable: true,
+        configurable: true,
+      })
+    } else {
+      array[DIRTY_REVISION] = nextDirtyRevision++
+    }
+    return
+  }
   dirtyRevisions.set(value, nextDirtyRevision++)
+}
+
+/** Mark a row and the containing row array with the same new revision. */
+export function markChannelReadRowDirty(row: object, rows: object): void {
+  const revision = nextDirtyRevision++
+  dirtyRevisions.set(row, revision)
+  if (Array.isArray(rows)) {
+    const array = rows as DirtyCarrier
+    if (array[DIRTY_REVISION] === undefined) {
+      Object.defineProperty(rows, DIRTY_REVISION, { value: revision, writable: true, configurable: true })
+    } else {
+      array[DIRTY_REVISION] = revision
+    }
+  } else {
+    dirtyRevisions.set(rows, revision)
+  }
 }
 
 /** A row and its detached snapshots share this token without retaining one another. */
@@ -74,7 +108,9 @@ export function createChannelReadView(check: (mutation: boolean) => void) {
     // callbacks. Reuse purely structural data; walk callable graphs again.
     if (projectedValues.get(value) === false) return value
     const prior = copies.get(value)
-    const dirtyRevision = dirtyRevisions.get(value) ?? 0
+    const dirtyRevision = Array.isArray(value)
+      ? (value as DirtyCarrier)[DIRTY_REVISION] ?? 0
+      : dirtyRevisions.get(value) ?? 0
     // Transcript row identity is deliberately stable across unrelated channel
     // revisions. A dirty row gets a new detached copy; old snapshots remain
     // frozen and therefore cannot observe the backend mutation.

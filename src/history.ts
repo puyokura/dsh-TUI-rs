@@ -241,6 +241,14 @@ export function loadHistoryOldestFirst(cwd?: string): HistoryEntry[] {
   return loadProject(cwd)
 }
 
+/** Asynchronous counterpart of {@link loadHistoryOldestFirst} for UI preload:
+ *  reading the persisted file must not run on a submit keypress. */
+export async function loadHistoryOldestFirstAsync(cwd?: string): Promise<HistoryEntry[]> {
+  const project = historyProjectKey(cwd)
+  const entries = await loadRawAsync()
+  return entries.filter(entry => inProject(entry, project)).slice(-HISTORY_LIMIT)
+}
+
 /**
  * Stable id for a history entry (keeps React keys distinct across identical texts).
  * @param entry - The history entry to hash.

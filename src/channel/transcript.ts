@@ -1,6 +1,9 @@
 /** Backend-neutral transcript limits and text helpers shared by the projector,
  *  the fold pass and the local-output paths. */
 
+import { previewFlatCappedRust, previewIndentedRust, previewIndentedUtf16Rust } from '../utils/preview-rust.js'
+import { previewFlatFast, previewIndentedFast } from '../utils/preview-fast.js'
+
 export const ARGS_PREVIEW_LIMIT = 160
 
 export const RESULT_PREVIEW_LIMIT = 240
@@ -23,10 +26,39 @@ export const MAX_ROWS = 600
 // clipping at a surrogate boundary preserves the existing text exactly.
 function copyPreview(text: string, limit: number): string {
   const result = text.length <= limit ? text : `${text.slice(0, limit)}…`
-  return Buffer.from(result, 'utf16le').toString('utf16le')
+  // Prefixing one ASCII unit and slicing it back off makes V8 flatten the
+  // result into its own storage instead of retaining the source view.
+  return (' ' + result).slice(1)
+}
+
+/** Whitespace that a flat preview must collapse or trim. */
+const PREVIEW_NEEDS_FLAT = /^\s|\s$|\s\s|[^\S ]/u
+
+function hasNonAsciiSample(text: string): boolean {
+  const end = Math.min(text.length, 256)
+  for (let index = 0; index < end; index += 1) {
+    if (text.charCodeAt(index) > 0x7f) return true
+  }
+  return false
 }
 
 export function preview(text: string, limit: number): string {
+  if (text.length >= 8192) {
+    const fast = previewFlatFast(text, limit)
+    if (fast !== undefined) return fast
+  }
+  if (text.length >= 512) {
+    if (hasNonAsciiSample(text)) {
+      const rust = previewFlatCappedRust(text, limit)
+      if (rust !== undefined) return rust
+    } else if (/\s/.test(text)) {
+      const rust = previewFlatCappedRust(text, limit)
+      if (rust !== undefined) return rust
+    } else {
+      return copyPreview(text, limit)
+    }
+  }
+  if (text.length <= 128 && !PREVIEW_NEEDS_FLAT.test(text)) return copyPreview(text, limit)
   const flat = text.replace(/\s+/g, ' ').trim()
   return copyPreview(flat, limit)
 }
@@ -36,6 +68,17 @@ export function preview(text: string, limit: number): string {
  * indentation survives; a stray newline still cannot become a second row.
  */
 export function previewIndented(text: string, limit: number): string {
+  if (text.length >= 1024) {
+    const fast = previewIndentedFast(text, limit)
+    if (fast !== undefined) return fast
+    if (!/[^\x00-\x7f]/.test(text)) {
+      const rust = previewIndentedRust(text, limit)
+      if (rust !== undefined) return rust
+    } else {
+      const rust = previewIndentedUtf16Rust(text, limit)
+      if (rust !== undefined) return rust
+    }
+  }
   const line = text.replace(/[\r\n]+/gu, ' ').replace(/\s+$/u, '')
   // A truly empty Text node measures as zero height; one no-break space keeps
   // the blank row the report asked for without painting anything.

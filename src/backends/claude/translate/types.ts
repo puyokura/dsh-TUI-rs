@@ -43,10 +43,14 @@ export interface OpenAttempt {
   readonly model?: string
   reasoning: string
   text: string
-  /** Visible TEXT streamed for this attempt (the settled blocks land in
-   *  `text` only when the CLI sends the whole assistant message; a streamed
-   *  response never does, so the narration window reads this). */
+  /** Visible TEXT streamed for this attempt up to the first newline (the
+   *  settled blocks land in `text` only when the CLI sends the whole assistant
+   *  message; the narration window only reads the first line). */
   streamText: string
+  /** Whether the first streamed line is complete (a newline arrived). */
+  streamLineDone: boolean
+  /** Narration of the streamed first line once complete. */
+  streamNarration: string | undefined
   /** Blocks received via `assistant` messages. */
   blocks: number
   aborted: boolean
@@ -55,7 +59,7 @@ export interface OpenAttempt {
   /** Cumulative output tokens from `message_delta`. */
   outputTokens: number | undefined
   /** Stream block index → tool call (for `input_json_delta`). */
-  readonly streamTools: Map<number, string>
+  streamTools?: Map<number, string>
 }
 
 /**

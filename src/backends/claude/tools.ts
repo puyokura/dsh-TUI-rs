@@ -10,6 +10,7 @@
  * module does not recognise degrades to the plain text card.
  */
 import { displayPath } from '../shared/display-path.js'
+import { parseGrepMatchesRust } from './grep-rust.js'
 import type { ToolFileDiff } from '../../agent/index.js'
 import type { ToolCallPresentation, ToolPresentationMeta, ToolResultPresentation } from '../../agent/presentation.js'
 import { num, rec, str, type Rec } from './narrow.js'
@@ -82,7 +83,10 @@ function mcpTitle(name: string): string | undefined {
 /** Replace the first (or every) occurrence literally — no `$` patterns. */
 function replaceLiteral(text: string, from: string, to: string, all: boolean): string {
   if (from === '') return text
-  if (all) return text.split(from).join(to)
+  if (all) {
+    if (!text.includes(from)) return text
+    return text.replaceAll(from, to)
+  }
   const index = text.indexOf(from)
   return index === -1 ? text : text.slice(0, index) + to + text.slice(index + from.length)
 }
@@ -185,7 +189,14 @@ export interface ClaudeToolOutcome {
 }
 
 /** Parse `path:line:text` grep output into per-file matches. */
+const CLAUDE_GREP_RUST_MIN_CHARS = 512
+
 function grepMatches(content: string): { path: string; matches: { lineNumber: number; line: string }[] }[] {
+  if (!/:\d/.test(content)) return []
+  if (content.length >= CLAUDE_GREP_RUST_MIN_CHARS) {
+    const rust = parseGrepMatchesRust(content)
+    if (rust !== undefined) return rust
+  }
   const files = new Map<string, { lineNumber: number; line: string }[]>()
   for (const raw of content.split('\n')) {
     const match = /^(.+?):(\d+):(.*)$/u.exec(raw)

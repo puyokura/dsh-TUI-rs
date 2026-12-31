@@ -16,6 +16,7 @@ import { DATA_DIR } from './utils/paths.js'
 import { stripResumeArgs } from './sessionHistory.js'
 import { flushUsageStats } from './usageStats.js'
 import { HOST_ENTRY_DELEGATED_ENV, HOST_ENTRY_PATH_ENV, KERNEL_SWITCH_HANDOFF_ENV, RESUME_BACKEND_ENV, RESUME_RETRY_ENV, hostEntryDisabled, type KernelBackendId } from './kernelPrefs.js'
+import { compareSemverRust } from './utils/semver-rust.js'
 import {
   LAUNCH_PROMPT_SENT_ENV,
   beginRestartAttempt,
@@ -228,7 +229,23 @@ export function resolveRegistryBase(): string {
 export function isVersionNewer(current: string, previous: string): boolean {
   const a = valid(current)
   const b = valid(previous)
-  return a !== null && b !== null && gt(a, b)
+  if (a === null || b === null) return false
+  return versionGt(a, b)
+}
+
+function versionGt(left: string, right: string): boolean {
+  const rust = compareSemverRust(left, right)
+  return rust === undefined ? gt(left, right) : rust > 0
+}
+
+function versionLt(left: string, right: string): boolean {
+  const rust = compareSemverRust(left, right)
+  return rust === undefined ? lt(left, right) : rust < 0
+}
+
+function versionGte(left: string, right: string): boolean {
+  const rust = compareSemverRust(left, right)
+  return rust === undefined ? gte(left, right) : rust >= 0
 }
 
 /**
@@ -243,7 +260,7 @@ export function isVersionNewer(current: string, previous: string): boolean {
  */
 export function isBootDeadlockTarget(version: string): boolean {
   const v = valid(version)
-  return v !== null && gte(v, '0.7.0') && lt(v, '0.7.2')
+  return v !== null && versionGte(v, '0.7.0') && versionLt(v, '0.7.2')
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -928,7 +945,7 @@ export async function resolveTuiUpdateTarget(signal?: AbortSignal): Promise<TuiU
     const latest = ghRelease?.version ?? (await fetchLatestVersion(resolveRegistryBase(), signal))
     if (signal?.aborted) return { kind: 'unknown' }
     if (latest === undefined) return { kind: 'unknown' }
-    if (!gt(latest, currentVersion)) return { kind: 'latest', current: currentVersion, isStandalone: true }
+    if (!versionGt(latest, currentVersion)) return { kind: 'latest', current: currentVersion, isStandalone: true }
     const downloadUrl = ghRelease?.downloadUrl ?? `https://github.com/${GITHUB_REPO}/releases/download/v${latest}/${getStandaloneAssetName()}`
     // Mirror fallback (GitHub API timed out, version came from a registry):
     // the asset list — and with it the manifest URL — is lost, so probe the
@@ -950,7 +967,7 @@ export async function resolveTuiUpdateTarget(signal?: AbortSignal): Promise<TuiU
     const forkRelease = await fetchForkLatestRelease({ signal })
     if (signal?.aborted) return { kind: 'unknown' }
     if (forkRelease !== undefined) {
-      if (!gt(forkRelease.version, currentVersion)) return { kind: 'latest', current: currentVersion }
+      if (!versionGt(forkRelease.version, currentVersion)) return { kind: 'latest', current: currentVersion }
       return {
         kind: 'update',
         current: currentVersion,
@@ -972,9 +989,9 @@ export async function resolveTuiUpdateTarget(signal?: AbortSignal): Promise<TuiU
     return { kind: 'latest', current: currentVersion }
   }
   const latest = latestPackage.version
-  if (!gt(latest, currentVersion)) return { kind: 'latest', current: currentVersion }
+  if (!versionGt(latest, currentVersion)) return { kind: 'latest', current: currentVersion }
   const official = officialPackage?.version
-  const authoritative = official !== undefined && gt(official, latest) ? official : undefined
+  const authoritative = official !== undefined && versionGt(official, latest) ? official : undefined
   return { kind: 'update', current: currentVersion, latest, ...(authoritative === undefined ? {} : { authoritative }) }
 }
 

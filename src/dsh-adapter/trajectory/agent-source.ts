@@ -108,8 +108,10 @@ interface LaneFold {
    * The published snapshot, rebuilt lazily after a lane change.
    */
   snapshot: readonly RawTrajEvent[] | undefined
-  /** Durable identities already folded into THIS lane (`type#seq`). */
+  /** Turn/step start identities already folded into THIS lane. */
   readonly seen: Set<string>
+  /** Durable seqs of durable-seq events, per kind (no string keys). */
+  readonly seenSeq: Map<string, Set<number>>
   turn: number
   attempt: OpenAttempt | undefined
   /** Retry rows opened this turn, closed by the next attempt or turn end. */
@@ -133,6 +135,7 @@ function newFold(agentId: string | undefined): LaneFold {
     emitted: [],
     snapshot: Object.freeze([]),
     seen: new Set<string>(),
+    seenSeq: new Map<string, Set<number>>(),
     turn: 0,
     attempt: undefined,
     openRetry: undefined,
@@ -182,9 +185,13 @@ export function createAgentTrajectorySource(options?: { readonly clock?: () => n
   /** True (and remembers) when a durable-seq event was already folded. */
   const duplicate = (fold: LaneFold, kind: string, durable: number | undefined): boolean => {
     if (durable === undefined || !Number.isFinite(durable)) return false
-    const key = `${kind}#${durable}`
-    if (fold.seen.has(key)) return true
-    fold.seen.add(key)
+    let seen = fold.seenSeq.get(kind)
+    if (seen === undefined) {
+      seen = new Set<number>()
+      fold.seenSeq.set(kind, seen)
+    }
+    if (seen.has(durable)) return true
+    seen.add(durable)
     return false
   }
 

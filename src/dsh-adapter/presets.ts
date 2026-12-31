@@ -193,9 +193,60 @@ export async function resolvePersistedPreset(ctx: Context, sessionId: SessionId)
  * @param session - The live session.
  * @returns The running preset id, or undefined when the log records none.
  */
+const presetCache = new WeakMap<object, {
+  readonly seq: number | undefined
+  readonly preset: string | undefined
+  readonly headerPreset: string | undefined
+}>()
+
+function lastRecordedPreset(events: readonly { type: string; data: unknown }[]): string | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]
+    if (event?.type !== 'agent-preset/selected') continue
+    if (event.data === null || typeof event.data !== 'object') continue
+    const selected = (event.data as { agentPreset?: unknown }).agentPreset
+    if (typeof selected === 'string') return selected
+  }
+  return undefined
+}
+
 export function runningPresetOf(session: unknown): string | undefined {
   const header = (session as { header?: { agentPreset?: string } }).header ?? {}
-  return resolveRecordedPreset({ header, events: snapshotLiveSessionEvents(session) })
+  const headerPreset = header.agentPreset
+  if (session === null || typeof session !== 'object') {
+    return resolveRecordedPreset({ header, events: snapshotLiveSessionEvents(session) })
+  }
+  const live = session as {
+    readonly seq?: unknown
+    readonly snapshotEvents?: (fromSeq?: unknown, toSeqExclusive?: unknown) => unknown
+  }
+  const seq = typeof live.seq === 'number' && Number.isSafeInteger(live.seq) && live.seq >= 0
+    ? live.seq
+    : undefined
+  const cache = presetCache.get(session)
+  if (seq !== undefined && typeof live.snapshotEvents === 'function' && cache !== undefined
+    && cache.headerPreset === headerPreset) {
+    if (cache.seq === seq) return cache.preset
+    if (cache.seq !== undefined && seq > cache.seq) {
+      try {
+        const added = live.snapshotEvents(cache.seq, seq)
+        if (Array.isArray(added)) {
+          const selected = lastRecordedPreset(added as readonly { type: string; data: unknown }[])
+          const preset = selected ?? cache.preset
+          presetCache.set(session, { seq, preset, headerPreset })
+          return preset
+        }
+      } catch {
+        // Fall through to the full snapshot read.
+      }
+    }
+  }
+  const events = snapshotLiveSessionEvents(session)
+  const preset = resolveRecordedPreset({ header, events })
+  if (seq !== undefined && typeof live.snapshotEvents === 'function') {
+    presetCache.set(session, { seq, preset, headerPreset })
+  }
+  return preset
 }
 
 /**

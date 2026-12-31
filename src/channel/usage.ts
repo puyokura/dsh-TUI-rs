@@ -6,6 +6,7 @@
  */
 import type { CostTokenBuckets, TokenBucket, TokenUsage } from '../adapter/ports/channel-view.js'
 import type { UsageDelta } from '../agent/events.js'
+import { estimateTokensFractionRust } from './usage-rust.js'
 
 /** Rate window a usage is bucketed under (`peak`/`idle` price separately). */
 export type PricingWindow = 'peak' | 'idle'
@@ -136,11 +137,30 @@ export function estimateTokens(text: string): number {
  * @returns the fractional token estimate (0 for empty input).
  */
 export function estimateTokensFraction(text: string): number {
+  if (text.length >= 256) {
+    if (!NON_ASCII_RE.test(text)) return text.length / CHARS_PER_TOKEN_ASCII
+    const rust = estimateTokensFractionRust(text)
+    if (rust !== undefined) return rust
+  }
+  return estimateTokensFractionJs(text)
+}
+
+function hasNonAscii(text: string): boolean {
+  if (text.length <= 20) {
+    for (let index = 0; index < text.length; index += 1) {
+      if (text.charCodeAt(index) > 0x7f) return true
+    }
+    return false
+  }
+  return NON_ASCII_RE.test(text)
+}
+
+function estimateTokensFractionJs(text: string): number {
   const len = text.length
   if (len === 0) return 0
-  // Fast path: ASCII-only text is exactly the legacy rate, and the regex scan
-  // keeps the overwhelmingly common English case cheaper than a code-point walk.
-  if (!NON_ASCII_RE.test(text)) return len / CHARS_PER_TOKEN_ASCII
+  // Fast path: ASCII-only text is exactly the legacy rate. Short fragments
+  // avoid regex-engine setup; longer ones use the native scan.
+  if (!hasNonAscii(text)) return len / CHARS_PER_TOKEN_ASCII
   let ascii = 0
   let dense = 0
   let other = 0

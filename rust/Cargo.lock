@@ -56,6 +56,7 @@ version = "0.1.0"
 name = "dsh-tui-markdown"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "serde_json",
 ]
 
@@ -70,7 +71,9 @@ dependencies = [
 name = "dsh-tui-session"
 version = "0.1.0"
 dependencies = [
- "serde_json",
+ "dsh-tui-text",
+ "memchr",
+ "unicode-segmentation",
 ]
 
 [[package]]

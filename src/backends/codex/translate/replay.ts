@@ -16,6 +16,11 @@ import { arr, num, rec, str, type Rec } from '../narrow.js'
 import { closeTurn, itemEvents, type ItemContext } from './items.js'
 import { turnEndReason } from './notices.js'
 
+/** Item phases that have no effect (their side effects happen in the other
+ *  phase); replay skips calling itemEvents for them. */
+const STARTED_ONLY = new Set(['userMessage', 'hookPrompt', 'subAgentActivity', 'enteredReviewMode'])
+const COMPLETED_ONLY = new Set(['exitedReviewMode'])
+
 /** Replay turns (oldest first) into events, advancing `ctx`. */
 export function replayTurns(turns: readonly unknown[], ctx: ItemContext): AgentEvent[] {
   const out: AgentEvent[] = []
@@ -32,10 +37,11 @@ export function replayTurns(turns: readonly unknown[], ctx: ItemContext): AgentE
     for (const entry of arr(turn.items)) {
       const item = rec(entry) as Rec | undefined
       if (item === undefined) continue
-      out.push(...itemEvents(item, 'started', ctx, start))
+      const type = str(item.type)
+      if (type === undefined || !COMPLETED_ONLY.has(type)) itemEvents(item, 'started', ctx, start, out)
       // A running turn's unfinished item completes live.
       if (running && str(item.status) === 'inProgress') continue
-      out.push(...itemEvents(item, 'completed', ctx, start))
+      if (type === undefined || !STARTED_ONLY.has(type)) itemEvents(item, 'completed', ctx, start, out)
     }
     if (!running) closeTurn(ctx, out, turnEndReason(turn), end)
   }

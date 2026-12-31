@@ -74,14 +74,17 @@ export function createLineSplitter(onLine: (line: string) => void, onOversize: (
           partial = ''
           continue
         }
-        const line = partial + piece
+        const line = partial === '' ? piece : partial + piece
         partial = ''
         const trimmed = line.endsWith('\r') ? line.slice(0, -1) : line
         if (line.length > maxLine) onOversize(line.length)
         else if (trimmed !== '') onLine(trimmed)
       }
       if (skipping) return
-      partial += chunk.slice(start)
+      if (start < chunk.length) {
+        const tail = chunk.slice(start)
+        partial = partial === '' ? tail : partial + tail
+      }
       if (partial.length > maxLine) {
         onOversize(partial.length)
         partial = ''

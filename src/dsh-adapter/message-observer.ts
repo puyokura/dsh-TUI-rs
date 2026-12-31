@@ -60,7 +60,7 @@ import {
   type AdapterRuntimeOptions,
 } from '../adapter/kernel/runtime.js'
 import { adapterRuntimeFor } from '../adapter/kernel/runtime-context.js'
-import { cleanScalarText } from './sanitize.js'
+import { cleanRenderSummary, cleanScalarText } from './sanitize.js'
 import { activationContext, assertCallerContext, bindCallerEffect, compositionRoot, concreteService } from './host-access.js'
 import { registerMessageLiveProbe } from '../adapter/kernel/host-probe-access.js'
 import { readGrantStore, type GrantStore } from '../adapter/standard/grants.js'
@@ -143,7 +143,7 @@ function deepFreeze<T>(value: T): T {
 }
 
 function freezeEnvelope(envelope: MessagesObserveEnvelope): MessagesObserveEnvelope {
-  return deepFreeze(structuredClone(envelope))
+  return deepFreeze(envelope)
 }
 
 /** Session events are untrusted at this boundary. Never coerce arbitrary
@@ -173,22 +173,33 @@ type BoundedCallbackResult =
   | { kind: 'rejected'; error: unknown }
   | { kind: 'timeout' }
 
-async function runWithBudget(
+function runWithBudget(
   task: () => void | Promise<void>,
   timeoutMs: number,
-): Promise<BoundedCallbackResult> {
+): BoundedCallbackResult | Promise<BoundedCallbackResult> {
+  let value: void | Promise<void>
+  try {
+    value = task()
+  } catch (error) {
+    return { kind: 'rejected', error }
+  }
+  if (value === null || value === undefined) return { kind: 'fulfilled' }
+  let then: unknown
+  try {
+    then = (value as { then?: unknown }).then
+  } catch (error) {
+    return { kind: 'rejected', error }
+  }
+  if (typeof then !== 'function') return { kind: 'fulfilled' }
   let timer: ReturnType<typeof setTimeout> | undefined
-  const work: Promise<BoundedCallbackResult> = Promise.resolve()
-    .then(task)
+  const work: Promise<BoundedCallbackResult> = Promise.resolve(value)
     .then(() => ({ kind: 'fulfilled' as const }), error => ({ kind: 'rejected' as const, error }))
   const timeout = new Promise<BoundedCallbackResult>(resolve => {
     timer = setTimeout(() => resolve({ kind: 'timeout' }), timeoutMs)
   })
-  try {
-    return await Promise.race([work, timeout])
-  } finally {
+  return Promise.race([work, timeout]).finally(() => {
     if (timer !== undefined) clearTimeout(timer)
-  }
+  })
 }
 
 /** Structural view of the attachments service (soft-probed — an unmounted
@@ -600,10 +611,9 @@ hostContext: compositionRoot(ctx),
       const text = this.textOf(message?.content)
       const { blocks, truncated: contentTruncated } = await this.contentOf(message?.content)
 
-      const summary = cleanScalarText(text, OBSERVE_SUMMARY_CELLS)
-      // Exact truncation detection: the capped clean differs from the
-      // uncapped clean (cells ≠ chars, so length comparison would lie).
-      const summaryTruncated = summary !== cleanScalarText(text, Number.MAX_SAFE_INTEGER)
+      // Clean once and report clipping in the same pass (cells ≠ chars, so
+      // comparing lengths instead would lie).
+      const { text: summary, truncated: summaryTruncated } = cleanRenderSummary(text, OBSERVE_SUMMARY_CELLS)
       const envelope: MessagesObserveEnvelope = {
         eventType: 'messages.observe',
         eventVersion: '0.15',
@@ -642,6 +652,10 @@ hostContext: compositionRoot(ctx),
         return
       }
 
+      // The envelope is built fresh per publish and never mutated after
+      // validation. Freeze it once and share the immutable value across every
+      // subscriber instead of deep-cloning per delivery.
+      const frozenEnvelope = freezeEnvelope(envelope)
       for (const subscription of matched) {
         if (subscription.closed) continue
         // Deliver-time grant re-check: a revoked grant RELEASES the
@@ -684,9 +698,8 @@ hostContext: compositionRoot(ctx),
             this.drop(subscription)
             return
           }
-          const isolated = freezeEnvelope(envelope)
           const result = await runWithBudget(
-            () => subscription.listener(isolated),
+            () => subscription.listener(frozenEnvelope),
             OBSERVE_CALLBACK_TIMEOUT_MS,
           )
           if (result.kind === 'timeout') {

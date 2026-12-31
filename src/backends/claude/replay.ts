@@ -55,12 +55,15 @@
  * Pure: no I/O, no clock (event times come from the message timestamps).
  */
 import type { AgentEvent, SubagentUsage } from '../../agent/events.js'
+import { conversation } from '../../agent/session-preview.js'
 import { transcriptImages } from './images.js'
+import { parseHandBackRust } from './handback-rust.js'
 import { arr, num, rec, str, type Rec } from './narrow.js'
 import { COMMAND_TAG, createClaudeTranslator, INTERRUPT_ECHO, LOCAL_COMMAND_TAG, userText, type ClaudeTaskSeed } from './translate.js'
 
 /** The tool names the CLI uses for a subagent launch (current, legacy). */
 const AGENT_TOOLS: ReadonlySet<string> = new Set(['Agent', 'Task'])
+const CLAUDE_HAND_BACK_RUST_MIN_CHARS = 256
 
 const BASH_OUTPUT_TAG = /^<bash-(stdout|stderr)>/u
 const BASH_INPUT = /^<bash-input>([\s\S]*?)<\/bash-input>/u
@@ -125,13 +128,33 @@ type UserKind =
 
 function classifyUser(message: Rec): UserKind {
   const content = rec(message.message)?.content
-  if (arr(content).some(block => rec(block)?.type === 'tool_result')) return { kind: 'results' }
-  const raw = userText(content) ?? ''
+  const stringContent = typeof content === 'string' ? content : undefined
+  let hasResult = false
+  let hasImage = false
+  let firstText: string | undefined
+  let sawText = false
+  if (stringContent === undefined) {
+    for (const rawBlock of arr(content)) {
+      const block = rec(rawBlock)
+      if (block === undefined) continue
+      if (block.type === 'tool_result') {
+        hasResult = true
+        break
+      }
+      if (!sawText && block.type === 'text') {
+        sawText = true
+        firstText = str(block.text)
+      }
+      if (block.type === 'image') hasImage = true
+    }
+  }
+  if (hasResult) return { kind: 'results' }
+  const raw = stringContent ?? firstText ?? ''
   const text = raw.trim()
   if (message.isCompactSummary === true) return { kind: 'summary', text }
   if (message.is_meta === true || message.isMeta === true) return { kind: 'hidden', why: 'meta' }
   // An image-only prompt is a prompt (its row shows the images).
-  if (text === '' && arr(content).some(block => rec(block)?.type === 'image')) return { kind: 'prompt', text: '', queued: message.isQueuedCommand === true }
+  if (text === '' && hasImage) return { kind: 'prompt', text: '', queued: message.isQueuedCommand === true }
   if (text === '') return { kind: 'hidden', why: 'empty' }
   if (text.startsWith(INTERRUPT_ECHO)) return { kind: 'interrupt' }
   const origin = str(rec(message.origin)?.kind)
@@ -182,6 +205,12 @@ function resultOutcome(block: Rec): SubagentOutcome {
   const text = userText(block.content) ?? (typeof block.content === 'string' ? block.content : '')
   if (block.is_error === true) return { status: 'failed', ...(text === '' ? {} : { summary: text }) }
   if (text.startsWith(INTERRUPT_ECHO)) return { status: 'cancelled' }
+  if (text.length >= CLAUDE_HAND_BACK_RUST_MIN_CHARS) {
+    const rust = parseHandBackRust(text)
+    if (rust !== undefined) {
+      return { status: 'completed', ...(rust.summary === '' ? {} : { summary: rust.summary }), ...(rust.usage === undefined ? {} : { usage: rust.usage }) }
+    }
+  }
   const usage = handBackUsage(text)
   const summary = handBackReport(text)
   return { status: 'completed', ...(summary === '' ? {} : { summary }), ...(usage === undefined ? {} : { usage }) }
@@ -198,11 +227,26 @@ function notificationOf(text: string): { readonly taskId?: string; readonly call
 }
 
 /** Replay one transcript chain. */
-export function replayClaudeTranscript(messages: readonly unknown[], options: ClaudeReplayOptions): ClaudeReplay {
+function replayClaude(
+  messages: readonly unknown[],
+  options: ClaudeReplayOptions,
+  stopOnConversation: boolean,
+): { readonly replay: ClaudeReplay; readonly conversation: boolean } {
   const debug = options.debug ?? (() => undefined)
   let clock = 0
   const translator = createClaudeTranslator({ cwd: options.cwd, userRows: 'lifecycle', now: () => clock, debug })
   const out: AgentEvent[] = []
+  let foundConversation = false
+  let scannedConversation = 0
+  const scanConversation = (): boolean => {
+    for (; scannedConversation < out.length; scannedConversation += 1) {
+      if (conversation(out[scannedConversation]!)) {
+        foundConversation = true
+        return true
+      }
+    }
+    return false
+  }
   /** The open turn saw `[Request interrupted …]`: it closes as aborted. */
   let interrupted = false
   let model: string | undefined
@@ -240,8 +284,10 @@ export function replayClaudeTranscript(messages: readonly unknown[], options: Cl
       }
     }
   }
-  indexHandBackIds(messages)
-  for (const transcript of uniqueTranscripts) indexHandBackIds(transcript.messages)
+  if (uniqueTranscripts.length > 0) {
+    indexHandBackIds(messages)
+    for (const transcript of uniqueTranscripts) indexHandBackIds(transcript.messages)
+  }
   /** The unclaimed transcript of an exact child id, if the store kept it. */
   const unclaimedByAgentId = (agentId: string): ClaudeSubagentTranscript | undefined => {
     if (claimed.has(agentId)) return undefined
@@ -284,16 +330,22 @@ export function replayClaudeTranscript(messages: readonly unknown[], options: Cl
     const id = str(body?.id)
     const messageModel = str(body?.model)
     if (messageModel !== undefined && messageModel !== '' && messageModel !== '<synthetic>') model = messageModel
-    out.push(...translator.translate({ type: 'assistant', message: body, uuid: message.uuid, parent_tool_use_id: null }))
-    const blocks = arr(body?.content).map(rec)
+    if (body !== undefined) translator.translateAssistantBody(body, undefined, undefined, out)
+    let toolBlocks: Rec[] | undefined
+    let hasEmptyThinking = false
+    for (const raw of arr(body?.content)) {
+      const block = rec(raw)
+      if (block?.type === 'tool_use') (toolBlocks ??= []).push(block)
+      else if (block?.type === 'thinking' && (str(block.thinking) ?? '') === '') hasEmptyThinking = true
+    }
     // The count row the live `thinking_tokens` estimate produces, from the
     // API's own count (once per API message: every block entry repeats it).
-    if (id !== undefined && !counted.has(id) && blocks.some(block => block?.type === 'thinking' && (str(block.thinking) ?? '') === '')) {
+    if (id !== undefined && !counted.has(id) && hasEmptyThinking) {
       counted.add(id)
       const thinking = num(rec(rec(body?.usage)?.output_tokens_details)?.thinking_tokens)
       if (thinking !== undefined && thinking > 0) out.push(...translator.translate({ type: 'system', subtype: 'thinking_tokens', estimated_tokens: thinking }))
     }
-    delegations(blocks, 0, undefined)
+    if (toolBlocks !== undefined) delegations(toolBlocks, 0, undefined)
   }
 
   /**
@@ -358,16 +410,23 @@ export function replayClaudeTranscript(messages: readonly unknown[], options: Cl
     for (const raw of transcript.messages) {
       const message = rec(raw)
       if (message === undefined || (message.type !== 'assistant' && message.type !== 'user')) continue
-      const time = Date.parse(str(message.timestamp) ?? '')
-      if (Number.isFinite(time)) clock = time
+      if (typeof message.timestamp === 'string') {
+        const time = Date.parse(message.timestamp)
+        if (Number.isFinite(time)) clock = time
+      }
       out.push(...translator.translate({ ...message, parent_tool_use_id: callId }))
-      const content = arr(rec(message.message)?.content).map(rec)
+      const rawContent = arr(rec(message.message)?.content)
       if (message.type === 'assistant') {
-        delegations(content, depth, transcript.agentId)
+        let tools: Rec[] | undefined
+        for (const raw of rawContent) {
+          const block = rec(raw)
+          if (block?.type === 'tool_use') (tools ??= []).push(block)
+        }
+        if (tools !== undefined) delegations(tools, depth, transcript.agentId)
         continue
       }
       const structured = rec(message.tool_use_result ?? message.toolUseResult)
-      for (const block of content) endFromResult(block, structured)
+      for (const raw of rawContent) endFromResult(rec(raw), structured)
     }
   }
 
@@ -394,7 +453,7 @@ export function replayClaudeTranscript(messages: readonly unknown[], options: Cl
         // The raw transcript file keeps the structured result the read API
         // drops (richer cards when "load earlier" replays it).
         const structured = message.tool_use_result ?? message.toolUseResult
-        out.push(...translator.translate({ type: 'user', uuid, message: message.message, parent_tool_use_id: null, ...(structured === undefined ? {} : { tool_use_result: structured }) }))
+        translator.translateUserRecord(message.message, uuid, structured, out)
         // A background subagent's result only acknowledges the launch; its
         // end is the notification naming it.
         for (const raw of arr(rec(message.message)?.content)) endFromResult(rec(raw), rec(structured))
@@ -451,8 +510,10 @@ export function replayClaudeTranscript(messages: readonly unknown[], options: Cl
   for (const raw of messages) {
     const message = rec(raw)
     if (message === undefined) continue
-    const time = Date.parse(str(message.timestamp) ?? '')
-    if (Number.isFinite(time)) clock = time
+    if (typeof message.timestamp === 'string') {
+      const time = Date.parse(message.timestamp)
+      if (Number.isFinite(time)) clock = time
+    }
     // Subagent traffic never interleaves with the main transcript.
     if ((message.parent_tool_use_id !== undefined && message.parent_tool_use_id !== null) || message.isSidechain === true) continue
     switch (message.type) {
@@ -468,20 +529,37 @@ export function replayClaudeTranscript(messages: readonly unknown[], options: Cl
         // that follows it.
         break
     }
+    if (stopOnConversation && scanConversation()) break
   }
-  closeTurn()
-  // No recorded end (a nested delegation included): the CLI that ran it is
-  // gone, its state is unknown.
-  for (const callId of [...launched.keys()]) endSubagent(callId, { status: 'unknown' })
-  if (options.title !== undefined && options.title !== '') out.push({ type: 'session.title', title: options.title, source: 'auto' })
-  if (model !== undefined) out.push({ type: 'model.changed', model, source: 'resume' })
-  const tasks = translator.taskSeeds()
+  if (!foundConversation) {
+    closeTurn()
+    // No recorded end (a nested delegation included): the CLI that ran it is
+    // gone, its state is unknown.
+    for (const callId of [...launched.keys()]) endSubagent(callId, { status: 'unknown' })
+    if (options.title !== undefined && options.title !== '') out.push({ type: 'session.title', title: options.title, source: 'auto' })
+    if (model !== undefined) out.push({ type: 'model.changed', model, source: 'resume' })
+    if (stopOnConversation) scanConversation()
+  }
+  const tasks = foundConversation ? [] : translator.taskSeeds()
   return {
-    events: out,
-    start: { turn: translator.turnNumber, seq: translator.seqNumber, ...(model === undefined ? {} : { model }) },
-    ...(tasks.length === 0 ? {} : { tasks }),
-    ...(compactedFrom === undefined ? {} : { compactedFrom }),
+    conversation: foundConversation,
+    replay: {
+      events: out,
+      start: { turn: translator.turnNumber, seq: translator.seqNumber, ...(model === undefined ? {} : { model }) },
+      ...(tasks.length === 0 ? {} : { tasks }),
+      ...(compactedFrom === undefined ? {} : { compactedFrom }),
+    },
   }
+}
+
+export function replayClaudeTranscript(messages: readonly unknown[], options: ClaudeReplayOptions): ClaudeReplay {
+  return replayClaude(messages, options, false).replay
+}
+
+/** Whether replaying the chain reaches any conversation event; stops as soon
+ *  as one is emitted, for preview `hasEarlier` checks. */
+export function claudeTranscriptHasConversation(messages: readonly unknown[], options: ClaudeReplayOptions): boolean {
+  return replayClaude(messages, options, true).conversation
 }
 
 /** A subagent's own transcript replayed as its child lane: every

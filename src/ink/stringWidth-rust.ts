@@ -18,6 +18,12 @@ interface WidthWasmExports extends WebAssembly.Exports {
   string_width_simple(ptr: number, units: number, start: number): number
   truncate_to_width_simple(ptr: number, units: number, maxWidth: number): number
   truncate_plain(ptr: number, units: number, columns: number, position: number): number
+  truncate_end_safe_utf16(ptr: number, units: number, maxWidth: number): number
+  truncate_start_safe_utf16(ptr: number, units: number, maxWidth: number): number
+  truncate_middle_safe_utf16(ptr: number, units: number, maxWidth: number): number
+  wrap_width_safe_utf16(ptr: number, units: number, width: number): number
+  wrap_path_width_safe_utf16(ptr: number, units: number, width: number): number
+  truncate_relative_safe_utf16(ptr: number, units: number, maxCells: number): number
   result_ptr(): number
   code_point_simple_width(cp: number): number
   string_width_full(ptr: number, len: number): number
@@ -32,17 +38,7 @@ type LoaderState =
 let state: LoaderState = { kind: 'unchecked' }
 
 function hasLoneSurrogate(text: string): boolean {
-  for (let index = 0; index < text.length; index += 1) {
-    const unit = text.charCodeAt(index)
-    if (unit >= 0xd800 && unit <= 0xdbff) {
-      const next = text.charCodeAt(index + 1)
-      if (!(next >= 0xdc00 && next <= 0xdfff)) return true
-      index += 1
-    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
-      return true
-    }
-  }
-  return false
+  return !text.isWellFormed()
 }
 
 function findWasm(): string | undefined {
@@ -150,6 +146,125 @@ export function truncatePlainRust(
   } finally {
     exports.dealloc(ptr, bytes.byteLength)
   }
+}
+
+function callSafeTruncate(
+  kind: 'end' | 'start' | 'middle' | 'relative',
+  text: string,
+  maxWidth: number,
+): string | undefined {
+  if (!Number.isFinite(maxWidth) || maxWidth <= 0) return undefined
+  if (text.length === 0) return text
+  const exports = load()
+  if (exports === undefined) return undefined
+  let invoke: (ptr: number, units: number, limit: number) => number
+  if (kind === 'end') {
+    if (typeof exports.truncate_end_safe_utf16 !== 'function') return undefined
+    invoke = (ptr, units, limit) => exports.truncate_end_safe_utf16(ptr, units, limit)
+  } else if (kind === 'start') {
+    if (typeof exports.truncate_start_safe_utf16 !== 'function') return undefined
+    invoke = (ptr, units, limit) => exports.truncate_start_safe_utf16(ptr, units, limit)
+  } else if (kind === 'middle') {
+    if (typeof exports.truncate_middle_safe_utf16 !== 'function') return undefined
+    invoke = (ptr, units, limit) => exports.truncate_middle_safe_utf16(ptr, units, limit)
+  } else {
+    if (typeof exports.truncate_relative_safe_utf16 !== 'function') return undefined
+    invoke = (ptr, units, limit) => exports.truncate_relative_safe_utf16(ptr, units, limit)
+  }
+  const units = text.length
+  const bytes = Buffer.from(text, 'utf16le')
+  const ptr = exports.alloc(bytes.byteLength)
+  try {
+    if (bytes.byteLength > 0) {
+      new Uint8Array(exports.memory.buffer, ptr, bytes.byteLength).set(bytes)
+    }
+    const length = invoke(ptr, units, maxWidth)
+    if (length === -2) return text
+    if (length < 0 || length % 2 !== 0) return undefined
+    if (length === 0) return ''
+    const pointer = exports.result_ptr()
+    if (pointer + length > exports.memory.buffer.byteLength) return undefined
+    return Buffer.from(new Uint8Array(exports.memory.buffer, pointer, length)).toString('utf16le')
+  } catch {
+    return undefined
+  } finally {
+    exports.dealloc(ptr, bytes.byteLength)
+  }
+}
+
+export function truncateEndSafeRust(text: string, maxWidth: number): string | undefined {
+  return callSafeTruncate('end', text, maxWidth)
+}
+
+export function truncateStartSafeRust(text: string, maxWidth: number): string | undefined {
+  return callSafeTruncate('start', text, maxWidth)
+}
+
+export function truncateMiddleSafeRust(text: string, maxWidth: number): string | undefined {
+  return callSafeTruncate('middle', text, maxWidth)
+}
+
+export function truncateRelativeSafeRust(text: string, maxCells: number): string | undefined {
+  return callSafeTruncate('relative', text, maxCells)
+}
+
+function decodeWireLines(raw: Buffer): string[] | undefined {
+  const lines: string[] = []
+  let offset = 0
+  while (offset < raw.byteLength) {
+    if (offset + 4 > raw.byteLength) return undefined
+    const lineUnits = raw.readUInt32LE(offset)
+    offset += 4
+    const lineBytes = lineUnits * 2
+    if (offset + lineBytes > raw.byteLength) return undefined
+    lines.push(raw.subarray(offset, offset + lineBytes).toString('utf16le'))
+    offset += lineBytes
+  }
+  return lines
+}
+
+function callWrapWire(
+  kind: 'wrap' | 'path',
+  text: string,
+  width: number,
+): string[] | undefined {
+  if (!Number.isFinite(width) || width <= 0) return undefined
+  const exports = load()
+  if (exports === undefined) return undefined
+  let invoke: (ptr: number, units: number, limit: number) => number
+  if (kind === 'wrap') {
+    if (typeof exports.wrap_width_safe_utf16 !== 'function') return undefined
+    invoke = (ptr, units, limit) => exports.wrap_width_safe_utf16(ptr, units, limit)
+  } else {
+    if (typeof exports.wrap_path_width_safe_utf16 !== 'function') return undefined
+    invoke = (ptr, units, limit) => exports.wrap_path_width_safe_utf16(ptr, units, limit)
+  }
+  const units = text.length
+  const bytes = Buffer.from(text, 'utf16le')
+  const ptr = exports.alloc(bytes.byteLength)
+  try {
+    if (bytes.byteLength > 0) {
+      new Uint8Array(exports.memory.buffer, ptr, bytes.byteLength).set(bytes)
+    }
+    const length = invoke(ptr, units, width)
+    if (length < 0) return undefined
+    const pointer = exports.result_ptr()
+    if (pointer + length > exports.memory.buffer.byteLength) return undefined
+    const raw = Buffer.from(new Uint8Array(exports.memory.buffer, pointer, length))
+    return decodeWireLines(raw)
+  } catch {
+    return undefined
+  } finally {
+    exports.dealloc(ptr, bytes.byteLength)
+  }
+}
+
+export function wrapWidthSafeRust(text: string, width: number): string[] | undefined {
+  return callWrapWire('wrap', text, width)
+}
+
+export function wrapPathWidthSafeRust(text: string, width: number): string[] | undefined {
+  return callWrapWire('path', text, width)
 }
 
 export function stringWidthSimpleRust(str: string, start: number): number | undefined {

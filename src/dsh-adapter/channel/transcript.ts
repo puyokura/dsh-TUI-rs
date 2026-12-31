@@ -2,7 +2,7 @@ import { type SessionEvent } from '@deepseek-ai/dsh-session'
 import { toolResultPayload } from '../compat/messages.js'
 import { t } from '../../i18n.js'
 import type { ChatRow, ToolResultView, ToolViewPresenter } from './types.js'
-import { markChannelReadDirty } from '../../adapter/channel/read-view.js'
+import { markChannelReadDirty, markChannelReadRowDirty } from '../../adapter/channel/read-view.js'
 import { timelineReceiptLines } from '../../channel/timeline.js'
 import { asTimelineReceipt, TIMELINE_TASKS_TOOL } from '../timeline.js'
 import { ARGS_PREVIEW_LIMIT, LOCAL_OUTPUT_LIMIT, MAX_ROWS, preview, previewIndented, RESULT_PREVIEW_LIMIT, trimLocalRows } from '../../channel/transcript.js'
@@ -74,8 +74,7 @@ export function foldRows(
       // text lives in the session log and is restored by loadOlder().
       row.text = preview(row.text, 200)
     }
-    markChannelReadDirty(row)
-    markChannelReadDirty(rows)
+    markChannelReadRowDirty(row, rows)
   }
   if (cursor !== undefined) {
     cursor.index = excess
@@ -150,8 +149,7 @@ export function foldBack(rows: ChatRow[], events: readonly SessionEvent[], views
         ? views?.result(call.data.name, call.data.arguments, result.data)
         : undefined
       row.folded = false
-      markChannelReadDirty(row)
-      markChannelReadDirty(rows)
+      markChannelReadRowDirty(row, rows)
       restored += 1
       continue
     }
@@ -161,8 +159,7 @@ export function foldBack(rows: ChatRow[], events: readonly SessionEvent[], views
     if (message === undefined) continue
     restoreRowFromEvent(row, message)
     row.folded = false
-    markChannelReadDirty(row)
-    markChannelReadDirty(rows)
+    markChannelReadRowDirty(row, rows)
     restored += 1
   }
   return restored
@@ -335,31 +332,43 @@ export function restoreToolResult(row: ChatRow, event: SessionEvent<'tool/result
  * lost with the chunks (a live metric; lastUsage comes from the message's
  * own usage). Live events never go through this.
  */
-export function prepareReplayEvents(events: readonly SessionEvent[]): SessionEvent[] {
+export function prepareReplayEvents(events: readonly SessionEvent[]): readonly SessionEvent[] {
   let lastMessageSeq = -1
-  for (const event of events) {
-    if (event.type === 'assistant/message') lastMessageSeq = event.seq
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]!
+    if (event.type === 'assistant/message') {
+      lastMessageSeq = event.seq
+      break
+    }
   }
-  return events.filter(event => {
-    if (event.type === 'assistant/message') return true
-    // Pre-V3 chunk events and storage-level packed rows are not in the
-    // current SessionEvent union (0.1.5 embeds the stream inside
-    // `assistant/message`), so compare through a widened view — the filters
-    // below exist exactly for data the static type doesn't know.
-    const packedType = (event as { type: string }).type
-    if (packedType === 'assistant/chunk') {
-      // Keep only the in-flight tail (no message sealed after it).
-      return lastMessageSeq < 0 || event.seq > lastMessageSeq
+  let out: SessionEvent[] | undefined
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index]!
+    let keep = true
+    if (event.type !== 'assistant/message') {
+      // Pre-V3 chunk events and storage-level packed rows are not in the
+      // current SessionEvent union (0.1.5 embeds the stream inside
+      // `assistant/message`), so compare through a widened view — the filters
+      // below exist exactly for data the static type doesn't know.
+      const packedType = (event as { type: string }).type
+      if (packedType === 'assistant/chunk') {
+        // Keep only the in-flight tail (no message sealed after it).
+        keep = lastMessageSeq < 0 || event.seq > lastMessageSeq
+      } else if (
+        packedType === 'text-chunks' ||
+        packedType === 'reasoning-chunks' ||
+        packedType === 'tool-call-chunks'
+      ) {
+        // Storage-level packed rows: the jsonl reader expands them, but a
+        // future direct-pass path must not resurrect them.
+        keep = false
+      }
     }
-    // Storage-level packed rows: the jsonl reader expands them, but a future
-    // direct-pass path must not resurrect them.
-    if (
-      packedType === 'text-chunks' ||
-      packedType === 'reasoning-chunks' ||
-      packedType === 'tool-call-chunks'
-    ) {
-      return false
+    if (keep) {
+      if (out !== undefined) out.push(event)
+    } else if (out === undefined) {
+      out = events.slice(0, index)
     }
-    return true
-  })
+  }
+  return out ?? events
 }

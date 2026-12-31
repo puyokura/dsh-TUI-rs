@@ -33,10 +33,16 @@
  */
 import { closeSync, openSync, readSync, statSync } from 'node:fs'
 import { zstdDecompressSync } from 'node:zlib'
-import { resyncFramesRust, walkFramesRust } from './digest-rust.js'
+import { resyncFramesRust } from './frames-rust.js'
 
 /** Zstandard frame magic, little-endian (RFC 8878 §3.1.1.1). */
 const ZSTD_MAGIC = 0xfd2fb528
+/** Little-endian magic bytes for native Buffer.indexOf candidate search. */
+const ZSTD_MAGIC_BYTES = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
+/** Failed-candidate work before handing a pathological chain to Rust. */
+const RESYNC_JS_ATTEMPT_LIMIT = 4
+const RESYNC_JS_FRAME_LIMIT = 64
+const RESYNC_RUST_MIN_BYTES = 4 * 1024
 /** A tiny compressed frame must not expand without a hard memory ceiling. */
 const MAX_DECODED_FRAME_BYTES = 64 * 1024 * 1024
 
@@ -115,8 +121,6 @@ export function walkFrames(
   from = 0,
   maxFrames = Number.POSITIVE_INFINITY,
 ): FrameRange[] {
-  const rustFrames = walkFramesRust(buffer, from, maxFrames)
-  if (rustFrames !== undefined) return rustFrames
   const frames: FrameRange[] = []
   let at = from
   while (at < buffer.length && frames.length < maxFrames) {
@@ -143,13 +147,29 @@ export function walkFrames(
  *   window holds no complete frame.
  */
 export function resyncFrames(buffer: Buffer): FrameRange[] {
-  const rustFrames = resyncFramesRust(buffer)
-  if (rustFrames !== undefined) return rustFrames
-  for (let at = 0; at + 4 <= buffer.length; at++) {
-    if (buffer.readUInt32LE(at) !== ZSTD_MAGIC) continue
+  let at = 0
+  let attempts = 0
+  let rustAttempted = false
+  while (at + 4 <= buffer.length) {
+    at = buffer.indexOf(ZSTD_MAGIC_BYTES, at)
+    if (at < 0) return []
     const frames = walkFrames(buffer, at)
     const last = frames[frames.length - 1]
     if (last !== undefined && last.end === buffer.length) return frames
+    attempts += 1
+    if (
+      !rustAttempted
+      && buffer.length >= RESYNC_RUST_MIN_BYTES
+      && (attempts >= RESYNC_JS_ATTEMPT_LIMIT || frames.length >= RESYNC_JS_FRAME_LIMIT)
+    ) {
+      // Rust memoizes failed chains, so this is the fast path for a window
+      // whose many magic candidates all fail — the O(frames²) worst case.
+      // Normal windows return above before paying the WASM copy.
+      rustAttempted = true
+      const rust = resyncFramesRust(buffer)
+      if (rust !== undefined) return rust
+    }
+    at += 1
   }
   return []
 }
@@ -184,16 +204,22 @@ export function decodeFrame(buffer: Buffer, frame: FrameRange): LogLine[] | unde
   const text = decodeFrameRaw(buffer, frame)
   if (text === undefined) return undefined
   const lines: LogLine[] = []
-  for (const line of text.split('\n')) {
-    if (line.length === 0) continue
-    try {
-      const parsed: unknown = JSON.parse(line)
-      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        lines.push(parsed as LogLine)
-      } else return undefined
-    } catch {
-      return undefined
+  let start = 0
+  for (;;) {
+    const newline = text.indexOf('\n', start)
+    const end = newline === -1 ? text.length : newline
+    if (end > start) {
+      try {
+        const parsed: unknown = JSON.parse(text.slice(start, end))
+        if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          lines.push(parsed as LogLine)
+        } else return undefined
+      } catch {
+        return undefined
+      }
     }
+    if (newline === -1) break
+    start = newline + 1
   }
   return lines
 }

@@ -16,6 +16,7 @@
  *    owning events, and the inspector re-reads them from the session's own
  *    immutable snapshot on demand. The projection is an index, not a mirror.
  */
+import { previewFlatPrefixRust } from '../../utils/preview-rust.js'
 
 /** The row kinds a trajectory node can carry. */
 export type TrajKind =
@@ -286,7 +287,12 @@ export function previewText(raw: string, limit: number): string {
   // Bounded window: enough slack that collapsing runs of whitespace still
   // yields `limit` visible characters in the worst realistic case.
   const window = raw.slice(0, limit * 4 + 16)
-  const flat = window.replace(/\s+/g, ' ').trim()
+  const flat = (Number.isFinite(limit)
+    && window.length >= 64
+    && /\s/.test(window.slice(0, 128))
+    ? previewFlatPrefixRust(window, limit)
+    : undefined)
+    ?? window.replace(/\s+/g, ' ').trim()
   if (flat.length <= limit) {
     // Only authoritative when the window covered the whole source; a source
     // longer than the window is still truncated even if the window collapsed

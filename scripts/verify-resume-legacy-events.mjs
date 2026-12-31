@@ -302,15 +302,10 @@ writeFileSync(join(validatorPkg, 'lib', 'index.js'), 'export {}\n')
 const tuiPkg = join(profileTree, 'node_modules', '@deepseek-harness-tui', 'dsh-tui')
 const profileCompat = join(tuiPkg, 'lib', 'types', 'dsh-adapter', 'compat')
 mkdirSync(profileCompat, { recursive: true })
-mkdirSync(join(tuiPkg, 'lib', 'types', 'dsh-adapter', 'sessions'), { recursive: true })
 mkdirSync(join(tuiPkg, 'lib', 'types', 'utils'), { recursive: true })
 cpSync(
   join(dirname(fileURLToPath(import.meta.url)), '..', 'lib', 'types', 'dsh-adapter', 'compat', 'sessionLog.js'),
   join(profileCompat, 'sessionLog.js'),
-)
-cpSync(
-  join(dirname(fileURLToPath(import.meta.url)), '..', 'lib', 'types', 'dsh-adapter', 'sessions', 'digest-rust.js'),
-  join(tuiPkg, 'lib', 'types', 'dsh-adapter', 'sessions', 'digest-rust.js'),
 )
 cpSync(
   join(dirname(fileURLToPath(import.meta.url)), '..', 'lib', 'types', 'utils', 'paths.js'),

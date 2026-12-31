@@ -90,7 +90,7 @@ function stringWidthJavaScript(str: string): number {
   // rules; short strings stay in JS where the call bridge would dominate.
   // A segmentation trigger returns undefined so the JS loop below can apply
   // Intl.Segmenter to the whole string.
-  const rustWidth = str.length - startIndex >= 256
+  const rustWidth = str.length - startIndex >= 64
     ? stringWidthSimpleRust(str, startIndex)
     : undefined
   if (rustWidth !== undefined) return width + rustWidth

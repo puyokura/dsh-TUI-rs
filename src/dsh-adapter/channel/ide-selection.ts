@@ -12,6 +12,7 @@
 import { isAbsolute, join } from 'node:path'
 import type { ChannelSelection, SelectionAttachment } from '../../adapter/ports/channel-view.js'
 import { MENTION_MAX_FILE_CHARS } from './mentions.js'
+import { shouldUseLineSliceRust, sliceLinesRust } from '../../utils/line-slice-rust.js'
 import type { MentionExpansion, MentionFs } from './types.js'
 
 /**
@@ -28,6 +29,10 @@ function sliceLines(
   const end = endLine ?? startLine
   if (!Number.isSafeInteger(startLine) || startLine < 1) return undefined
   if (!Number.isSafeInteger(end) || end < startLine) return undefined
+  if (shouldUseLineSliceRust(content)) {
+    const rust = sliceLinesRust(content, startLine, end, true)
+    if (rust !== undefined) return rust.found ? rust.body : undefined
+  }
   const lines = content.split('\n')
   // A trailing newline splits into a phantom final element that is not a line.
   if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
@@ -42,7 +47,8 @@ function sliceLines(
  * block. `&` first so the replacements themselves are not re-escaped.
  */
 export function escapeSnippetAttr(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return value.replace(/[&"<>]/g, ch =>
+    ch === '&' ? '&amp;' : ch === '"' ? '&quot;' : ch === '<' ? '&lt;' : '&gt;')
 }
 
 /**
@@ -77,7 +83,8 @@ function cappedSelectionBlock(
   // Deliberately NOT `lines`: @-mention attachments already use `lines="2-4"`
   // for the REQUESTED range, and overloading the key with a count would make
   // the two block flavours read alike.
-  const lines = attached.split('\n').length
+  let lines = 1
+  for (let at = attached.indexOf('\n'); at !== -1; at = attached.indexOf('\n', at + 1)) lines += 1
   return {
     text: `<attached-file path="${escapeSnippetAttr(path)}" selection count="${lines}">\n${body}\n</attached-file>`,
     lines,

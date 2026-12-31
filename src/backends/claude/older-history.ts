@@ -15,8 +15,9 @@ import type { SessionCapabilities } from '../../agent/capabilities.js'
 import type { AgentEvent } from '../../agent/events.js'
 import { claudeText } from './text.js'
 import type { JsonRecord } from '../shared/jsonl.js'
+import { parseJsonl } from '../shared/jsonl.js'
 import { replayClaudeTranscript } from './replay.js'
-import { cursorBefore, headBoundary, locateClaudeTranscript, olderSlice, readTranscriptEntries, type OlderCursor } from './transcript-file.js'
+import { cursorBefore, headBoundary, locateClaudeTranscript, olderSlice, readTranscriptBytes, type OlderCursor } from './transcript-file.js'
 
 export interface ClaudeTranscriptHistoryDeps {
   /** The session (a function when it can change: a conversation reset moves
@@ -44,7 +45,14 @@ export function createClaudeTranscriptHistory(deps: ClaudeTranscriptHistoryDeps)
    * older on the same press share it), and the full-record replay is kept
    * with it.
    */
-  let parsed: { readonly size: number; readonly mtimeMs: number; readonly entries: readonly JsonRecord[]; byUuid?: Map<string, JsonRecord>; record?: readonly AgentEvent[] } | undefined
+  type ParsedTranscript = {
+    readonly size: number
+    readonly mtimeMs: number
+    readonly entries: readonly JsonRecord[]
+    byUuid?: Map<string, JsonRecord>
+    record?: readonly AgentEvent[]
+  }
+  let parsed: ParsedTranscript | undefined
 
   /** The session moved to another id: its file, no older segments known. */
   const follow = (): void => {
@@ -56,15 +64,16 @@ export function createClaudeTranscriptHistory(deps: ClaudeTranscriptHistoryDeps)
     cursor = 'done'
   }
 
-  const load = (): NonNullable<typeof parsed> => {
+  const load = (): ParsedTranscript => {
     follow()
     path ??= locateClaudeTranscript(boundId, deps.configDir())
     if (path === undefined) throw new Error(claudeText('claude-transcript-missing', { id: boundId }))
     const stat = statSync(path)
     if (parsed !== undefined && parsed.size === stat.size && parsed.mtimeMs === stat.mtimeMs) return parsed
-    const { entries, badLines } = readTranscriptEntries(path)
+    const raw = readTranscriptBytes(path)
+    const { records, badLines } = parseJsonl(raw.toString('utf8'))
     if (badLines > 0) debug(`claude: ${badLines} malformed transcript line(s) skipped`)
-    parsed = { size: stat.size, mtimeMs: stat.mtimeMs, entries }
+    parsed = { size: stat.size, mtimeMs: stat.mtimeMs, entries: records }
     return parsed
   }
 
@@ -74,7 +83,9 @@ export function createClaudeTranscriptHistory(deps: ClaudeTranscriptHistoryDeps)
   return {
     record(): readonly AgentEvent[] {
       const file = load()
-      file.record ??= replay(file.entries.filter(entry => (entry.type === 'user' || entry.type === 'assistant') && entry.isSidechain !== true))
+      if (file.record !== undefined) return file.record
+      const entries = file.entries.filter(entry => (entry.type === 'user' || entry.type === 'assistant') && entry.isSidechain !== true)
+      file.record = replay(entries)
       return file.record
     },
     hasOlder: () => {

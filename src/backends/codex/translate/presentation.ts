@@ -59,9 +59,12 @@ const SEARCH: ToolPresentationMeta = { displayKey: 'tool-name-web_search', categ
 /** The command a `commandExecution` item ran, unwrapped (§8.1). */
 const commandOf = (item: Rec): string => unwrapCommand(str(item.command) ?? '', item.commandActions)
 
-/** The kind and title of a command item. */
-function commandShape(item: Rec, cwd: string): { kind: CommandKind; title: string; meta: ToolPresentationMeta } {
-  const command = commandOf(item)
+const commandMeta = (kind: CommandKind): ToolPresentationMeta =>
+  kind.kind === 'read' ? READ : kind.kind === 'search' ? GREP : kind.kind === 'list' ? GLOB : EXEC
+
+/** The kind and title of a command item; the caller may pass the already
+ *  unwrapped command to avoid expanding a long shell wrapper twice. */
+function commandShape(item: Rec, cwd: string, command?: string): { kind: CommandKind; title: string; meta: ToolPresentationMeta } {
   const kind = classifyCommand(item.commandActions)
   const shell = str(item.source) === 'userShell'
   switch (kind.kind) {
@@ -69,13 +72,13 @@ function commandShape(item: Rec, cwd: string): { kind: CommandKind; title: strin
       return { kind, title: kind.paths.map(path => displayPath(path, cwd)).join(', '), meta: READ }
     case 'search': {
       const where = kind.path === undefined ? undefined : displayPath(kind.path, cwd)
-      const title = kind.query === undefined ? (where ?? commandTitle(command)) : where === undefined ? kind.query : `${kind.query} · ${where}`
+      const title = kind.query === undefined ? (where ?? commandTitle(command ?? commandOf(item))) : where === undefined ? kind.query : `${kind.query} · ${where}`
       return { kind, title, meta: GREP }
     }
     case 'list':
       return { kind, title: kind.path === undefined ? '.' : displayPath(kind.path, cwd), meta: GLOB }
     default:
-      return { kind, title: `${shell ? '!' : ''}${commandTitle(command)}`, meta: EXEC }
+      return { kind, title: `${shell ? '!' : ''}${commandTitle(command ?? commandOf(item))}`, meta: EXEC }
   }
 }
 
@@ -147,12 +150,14 @@ export function toolCallOf(item: Rec, cwd: string): CodexToolCall | undefined {
   if (type === undefined || !TOOL_ITEM_TYPES.has(type)) return undefined
   switch (type) {
     case 'commandExecution': {
-      const shape = commandShape(item, cwd)
+      const command = commandOf(item)
+      const shape = commandShape(item, cwd, command)
       const name = str(item.source) === 'userShell' ? 'user_shell' : 'shell'
-      const argsJson = JSON.stringify({ command: commandOf(item), cwd: str(item.cwd) ?? cwd })
+      const commandCwd = str(item.cwd) ?? cwd
+      const argsJson = JSON.stringify({ command, cwd: commandCwd })
       const presentation: ToolCallPresentation = shape.kind.kind === 'read'
         ? { card: 'generic', title: shape.title, ...shape.meta }
-        : { card: 'terminal', title: shape.title, cwd: str(item.cwd) ?? cwd, ...shape.meta }
+        : { card: 'terminal', title: shape.title, cwd: commandCwd, ...shape.meta }
       return { name, argsJson, presentation }
     }
     case 'fileChange': {
@@ -217,14 +222,15 @@ export function toolResultOf(item: Rec, cwd: string, words: ResultWords): CodexT
       const exitCode = num(item.exitCode)
       if (status === 'declined') return { isError: true, text: '', content: [], errorText: words.declined }
       const failed = status !== 'completed' || (exitCode ?? 0) !== 0
-      const shape = commandShape(item, cwd)
-      if (!failed && shape.kind.kind === 'read') {
-        const presentation: ToolResultPresentation = shape.kind.paths.length === 1
-          ? { card: 'read', title: shape.title, path: shape.kind.paths[0]!, content: [{ type: 'text', text: output }], ...shape.meta }
-          : { card: 'generic', title: shape.title, content: [{ type: 'text', text: output }], ...shape.meta }
+      const kind = classifyCommand(item.commandActions)
+      if (!failed && kind.kind === 'read') {
+        const title = kind.paths.map(path => displayPath(path, cwd)).join(', ')
+        const presentation: ToolResultPresentation = kind.paths.length === 1
+          ? { card: 'read', title, path: kind.paths[0]!, content: [{ type: 'text', text: output }], ...READ }
+          : { card: 'generic', title, content: [{ type: 'text', text: output }], ...READ }
         return { isError: false, text: output, content: textBlocks(output), presentation }
       }
-      const presentation: ToolResultPresentation = { card: 'terminal', output, ...(exitCode === undefined ? {} : { exitCode }), ...shape.meta }
+      const presentation: ToolResultPresentation = { card: 'terminal', output, ...(exitCode === undefined ? {} : { exitCode }), ...commandMeta(kind) }
       return failed
         ? { isError: true, text: '', content: [], errorText: failureText(output, exitCode, words.failed), presentation }
         : { isError: false, text: output, content: textBlocks(output), presentation }

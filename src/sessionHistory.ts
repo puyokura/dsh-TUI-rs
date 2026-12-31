@@ -34,6 +34,17 @@ function lastUsedFileStamp(): string | undefined {
  * here, so the view lists only sessions it actually manages.
  */
 const AGENT_VIEW_SESSIONS_FILE = join(DIR, 'agent-view-sessions.json')
+let agentViewStamp: string | undefined
+let agentViewCache: Readonly<Record<string, number>> | undefined
+
+function agentViewFileStamp(): string | undefined {
+  try {
+    const stats = statSync(AGENT_VIEW_SESSIONS_FILE)
+    return `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}`
+  } catch {
+    return undefined
+  }
+}
 
 function ensureDir(): void {
   mkdirSync(DIR, { recursive: true })
@@ -222,10 +233,14 @@ export function forgetSession(sessionId: string): void {
  * @returns The parsed map.
  */
 export function readAgentViewSessions(): Readonly<Record<string, number>> {
+  const stamp = agentViewFileStamp()
+  if (agentViewCache !== undefined && agentViewStamp === stamp) return agentViewCache
   try {
     const parsed = JSON.parse(readFileSync(AGENT_VIEW_SESSIONS_FILE, 'utf8')) as unknown
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return {}
+      agentViewCache = {}
+      agentViewStamp = stamp
+      return agentViewCache
     }
     const record = parsed as Record<string, unknown>
     const result: Record<string, number> = {}
@@ -234,9 +249,13 @@ export function readAgentViewSessions(): Readonly<Record<string, number>> {
         result[id] = value
       }
     }
+    agentViewCache = result
+    agentViewStamp = stamp
     return result
   } catch {
-    return {}
+    agentViewCache = {}
+    agentViewStamp = stamp
+    return agentViewCache
   }
 }
 
@@ -250,6 +269,8 @@ export function touchAgentViewSession(sessionId: string): void {
     ensureDir()
     const sessions = { ...readAgentViewSessions(), [sessionId]: Date.now() }
     writeFileSync(AGENT_VIEW_SESSIONS_FILE, JSON.stringify(sessions))
+    agentViewCache = sessions
+    agentViewStamp = agentViewFileStamp()
   } catch {
     // Best effort — the ledger is a display filter, not state.
   }
@@ -267,6 +288,8 @@ export function forgetAgentViewSession(sessionId: string): void {
     delete sessions[sessionId]
     ensureDir()
     writeFileSync(AGENT_VIEW_SESSIONS_FILE, JSON.stringify(sessions))
+    agentViewCache = sessions
+    agentViewStamp = agentViewFileStamp()
   } catch {
     // Best effort — a stale entry only lists one extra stopped row.
   }

@@ -28,7 +28,7 @@
  * Bounded: per-subagent output lines (160) and tool calls (200), tracked
  * subagents (100) and jobs (40), the job output tail (30 lines).
  */
-import { markChannelReadDirty } from '../adapter/channel/read-view.js'
+import { markChannelReadDirty, markChannelReadRowDirty } from '../adapter/channel/read-view.js'
 import type { ChannelUi } from '../adapter/ports/channel-ui.js'
 import type {
   AgentMessageView, BackgroundJobOutputLine, BackgroundJobState, BackgroundJobStatus, ChatRow, JobRow, SubagentOutputKind,
@@ -39,6 +39,12 @@ import { foldAgentMessage } from '../agent/messages.js'
 import { t } from '../i18n.js'
 import { formatJobDuration, jobDisplayTitle } from './job-format.js'
 import { preview } from './transcript.js'
+import {
+  activityCommitLinesRust,
+  activityFileTailLinesRust,
+  activityOutputTailLinesRust,
+  activityStreamSplitRust,
+} from './activity-rust.js'
 
 const MAX_OUTPUT_EVENTS = 160
 const MAX_TOOL_CALLS = 200
@@ -46,6 +52,56 @@ const MAX_SUBAGENTS = 100
 const MAX_JOBS = 40
 /** Output tail lines kept per job (the card shows 3, the panel the rest). */
 export const ACTIVITY_TAIL_LINES = 30
+const ACTIVITY_OUTPUT_RUST_MIN_CHARS = 8 * 1024
+const ACTIVITY_FILE_RUST_MIN_CHARS = 2 * 1024
+const ACTIVITY_COMMIT_RUST_DENSE_CHARS = 64 * 1024
+const ACTIVITY_COMMIT_RUST_LARGE_CHARS = 512 * 1024
+const ACTIVITY_STREAM_RUST_MIN_CHARS = 4096
+const ACTIVITY_STREAM_BATCH_SAMPLE_NEWLINES = 16
+const ACTIVITY_STREAM_RUST_SAMPLE_NEWLINES = 220
+
+/** Rust is a win for huge outputs with many lines, while long-line payloads
+ *  stay on the native split path. Sample the prefix to gate that choice. */
+function commitShouldUseRust(text: string): boolean {
+  if (text.length < ACTIVITY_COMMIT_RUST_DENSE_CHARS) return false
+  const needed = text.length >= ACTIVITY_COMMIT_RUST_LARGE_CHARS ? 64 : 256
+  const sample = text.slice(0, 4096)
+  let newlines = 0
+  let at = -1
+  while ((at = sample.indexOf('\n', at + 1)) !== -1) {
+    newlines += 1
+    if (newlines >= needed) return true
+  }
+  return false
+}
+
+/** Large multi-line streaming chunks benefit from bulk state updates instead
+ *  of per-line event-map churn; short deltas stay on the native path. */
+function streamShouldBatch(text: string): boolean {
+  if (text.length < ACTIVITY_STREAM_RUST_MIN_CHARS) return false
+  const sample = text.slice(0, 4096)
+  let newlines = 0
+  let at = -1
+  while ((at = sample.indexOf('\n', at + 1)) !== -1) {
+    newlines += 1
+    if (newlines >= ACTIVITY_STREAM_BATCH_SAMPLE_NEWLINES) return true
+  }
+  return false
+}
+
+/** Rust wins when the chunk allocates very many short lines (high newline
+ *  density); moderate-density chunks split faster in V8's native split. */
+function streamShouldUseRust(text: string): boolean {
+  if (text.length < ACTIVITY_STREAM_RUST_MIN_CHARS) return false
+  const sample = text.slice(0, 4096)
+  let newlines = 0
+  let at = -1
+  while ((at = sample.indexOf('\n', at + 1)) !== -1) {
+    newlines += 1
+    if (newlines >= ACTIVITY_STREAM_RUST_SAMPLE_NEWLINES) return true
+  }
+  return false
+}
 /** The output tail of a watched live job is re-read at most this often. */
 export const ACTIVITY_TAIL_INTERVAL_MS = 1000
 /** Consecutive failed tail reads after which a job's output is given up on. */
@@ -127,6 +183,13 @@ interface SubagentEntry {
   attempt?: { readonly id: string; readonly before: SubagentOutputLine[] }
   lastSummary?: string
   copy?: SubagentState
+  /** Position in the published roster while the map order is clean. */
+  index?: number
+  /** Cached snapshot of `state.toolCalls`, invalidated on tool mutations. */
+  tools?: SubagentToolCall[]
+  /** Tool id → call, in insertion order. Tool additions, lookups and bounded
+   *  eviction stay O(1) without copying or shifting `state.toolCalls`. */
+  toolMap?: Map<string | symbol, SubagentToolCall>
 }
 
 interface JobEntry {
@@ -141,6 +204,8 @@ interface JobEntry {
   /** A tail read landed after the job settled (no more polling). */
   finalRead: boolean
   failures: number
+  /** Position in the published background-job roster. */
+  index?: number
 }
 
 const isLiveSubagent = (status: SubagentState['status']): boolean => status === 'running' || status === 'starting'
@@ -193,37 +258,66 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
   const lanes = new Map<string, string>()
   const jobs = new Map<string, JobEntry>()
   const agentMessages: AgentMessageView[] = []
+  let publishedSubagents: SubagentState[] = []
+  let orderDirty = false
+  let publishedJobs: BackgroundJobState[] = []
+  let jobOrderDirty = false
   const watchers = new Map<string, number>()
   let tick: unknown
   let disposed = false
   let replaying = false
 
   const touch = (row: ChatRow): void => {
-    markChannelReadDirty(row)
-    markChannelReadDirty(getState().rows)
+    markChannelReadRowDirty(row, getState().rows)
   }
 
   // ── subagents ─────────────────────────────────────────────────────────
 
-  const subagentView = (state: SubagentState): SubagentRow => ({
-    agentId: state.agentId,
-    ...(state.runId === undefined ? {} : { runId: state.runId }),
-    description: state.description,
-    ...(state.provider === undefined ? {} : { provider: state.provider }),
-    ...(state.model === undefined ? {} : { model: state.model }),
-    status: state.status,
-    startedAt: state.startedAt,
-    ...(state.completedAt === undefined ? {} : { completedAt: state.completedAt }),
-    durationMs: (state.completedAt ?? now()) - state.startedAt,
-    outputLines: state.output.slice(-3),
-    toolCalls: state.toolCalls.map(tool => ({ ...tool })),
-    ...(state.tokens === undefined ? {} : { tokens: { ...state.tokens } }),
-    ...(state.summary === undefined ? {} : { summary: state.summary }),
-    ...(state.stopReason === undefined ? {} : { stopReason: state.stopReason }),
-    ...(state.error === undefined ? {} : { error: state.error }),
-    ...(state.background === undefined ? {} : { background: state.background }),
-    ...(state.depth === undefined ? {} : { depth: state.depth }),
-  })
+  const toolMapOf = (entry: SubagentEntry): Map<string | symbol, SubagentToolCall> => {
+    let map = entry.toolMap
+    if (map === undefined) {
+      map = new Map()
+      for (const tool of entry.state.toolCalls) {
+        const key: string | symbol = tool.id ?? Symbol('tool')
+        if (!map.has(key)) map.set(key, tool)
+      }
+      entry.toolMap = map
+    }
+    return map
+  }
+
+  const toolsOf = (entry: SubagentEntry): SubagentToolCall[] => {
+    let tools = entry.tools
+    if (tools === undefined) {
+      tools = [...toolMapOf(entry).values()]
+      entry.tools = tools
+      entry.state.toolCalls = tools
+    }
+    return tools
+  }
+
+  const subagentView = (entry: SubagentEntry): SubagentRow => {
+    const state = entry.state
+    return {
+      agentId: state.agentId,
+      ...(state.runId === undefined ? {} : { runId: state.runId }),
+      description: state.description,
+      ...(state.provider === undefined ? {} : { provider: state.provider }),
+      ...(state.model === undefined ? {} : { model: state.model }),
+      status: state.status,
+      startedAt: state.startedAt,
+      ...(state.completedAt === undefined ? {} : { completedAt: state.completedAt }),
+      durationMs: (state.completedAt ?? now()) - state.startedAt,
+      outputLines: state.output.slice(-3),
+      toolCalls: toolsOf(entry),
+      ...(state.tokens === undefined ? {} : { tokens: { ...state.tokens } }),
+      ...(state.summary === undefined ? {} : { summary: state.summary }),
+      ...(state.stopReason === undefined ? {} : { stopReason: state.stopReason }),
+      ...(state.error === undefined ? {} : { error: state.error }),
+      ...(state.background === undefined ? {} : { background: state.background }),
+      ...(state.depth === undefined ? {} : { depth: state.depth }),
+    }
+  }
 
   /** Repaint one subagent's card (re-created after `/clear` while it runs)
    *  and its roster copy. */
@@ -231,43 +325,107 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
     entry.copy = undefined
     let row = entry.row
     if (row === undefined) {
-      if (!isLiveSubagent(entry.state.status)) return publishSubagents()
+      if (!isLiveSubagent(entry.state.status)) return publishSubagent(entry)
       row = { id: deps.rowIds.value++, kind: 'subagent', text: entry.state.description, subagent: undefined }
       entry.row = row
       getState().rows.push(row)
     }
-    row.subagent = subagentView(entry.state)
+    row.subagent = subagentView(entry)
     row.text = entry.state.description
     touch(row)
-    publishSubagents()
+    publishSubagent(entry)
   }
 
   const copyOf = (entry: SubagentEntry): SubagentState => {
     entry.copy ??= {
       ...entry.state,
       output: [...entry.state.output],
-      outputEvents: entry.state.outputEvents.map(line => ({ ...line })),
-      toolCalls: entry.state.toolCalls.map(tool => ({ ...tool })),
+      outputEvents: [...entry.state.outputEvents],
+      toolCalls: toolsOf(entry),
       ...(entry.state.tokens === undefined ? {} : { tokens: { ...entry.state.tokens } }),
     }
     return entry.copy
   }
 
-  const publishSubagents = (): void => {
-    getState().subagents = [...subagents.values()].map(copyOf)
+  const replaceTail = (state: SubagentState, line: SubagentOutputLine): void => {
+    const index = state.outputEvents.length - 1
+    state.outputEvents[index] = line
+    if (index >= 0 && index < state.output.length) state.output[index] = line.text
+  }
+
+  const publishSubagent = (entry: SubagentEntry): void => {
+    if (orderDirty || entry.index === undefined) {
+      const entries = [...subagents.values()]
+      publishedSubagents = entries.map(copyOf)
+      for (let index = 0; index < entries.length; index += 1) entries[index]!.index = index
+      orderDirty = false
+      getState().subagents = publishedSubagents
+      return
+    }
+    const next = publishedSubagents.slice()
+    next[entry.index] = copyOf(entry)
+    publishedSubagents = next
+    getState().subagents = next
   }
 
   const pushLine = (entry: SubagentEntry, line: SubagentOutputLine): void => {
     const state = entry.state
     if (line.text.length > MAX_OUTPUT_LINE_CHARS) line.text = capLine(line.text)
+    const lastIndex = state.outputEvents.length - 1
+    if (lastIndex >= 0 && lastIndex < state.output.length) {
+      state.output[lastIndex] = state.outputEvents[lastIndex]!.text
+    }
     state.outputEvents.push(line)
     if (state.outputEvents.length > MAX_OUTPUT_EVENTS) state.outputEvents.splice(0, state.outputEvents.length - MAX_OUTPUT_EVENTS)
-    state.output = state.outputEvents.map(item => item.text)
+    state.output.push(line.text)
+    if (state.output.length > MAX_OUTPUT_EVENTS) state.output.splice(0, state.output.length - MAX_OUTPUT_EVENTS)
+  }
+
+  /** Apply one streamed split in bulk: update the open tail, settle middle
+   *  lines, and append the new unsettled tail (if any) with one trim pass. */
+  const applyStreamSplit = (
+    entry: SubagentEntry,
+    tail: SubagentOutputLine,
+    kind: SubagentOutputKind,
+    first: string,
+    hasNewline: boolean,
+    totalMiddle: number,
+    middle: readonly string[],
+    rest: string,
+  ): void => {
+    const state = entry.state
+    const text = tail.text.length <= MAX_OUTPUT_LINE_CHARS ? capLine(first) : tail.text
+    replaceTail(state, hasNewline ? { ...tail, text, settled: true } : { ...tail, text })
+    if (!hasNewline) {
+      return
+    }
+    const droppedMiddle = Math.max(0, totalMiddle - middle.length)
+    if (deps.now !== undefined) {
+      for (let index = 0; index < droppedMiddle; index += 1) now()
+    }
+    const incoming: SubagentOutputLine[] = []
+    for (const line of middle) {
+      incoming.push({ kind, text: capLine(line), at: now(), settled: true })
+    }
+    if (rest !== '') incoming.push({ kind, text: capLine(rest), at: now(), settled: false })
+    if (incoming.length > 0) {
+      for (const line of incoming) pushLine(entry, line)
+    }
   }
 
   /** Settled lines of a block of text (one per line, the empty ones dropped). */
   const commitText = (entry: SubagentEntry, kind: SubagentOutputKind, text: string): void => {
-    for (const line of text.split('\n').slice(-MAX_OUTPUT_EVENTS)) {
+    const rustLines = commitShouldUseRust(text)
+      ? activityCommitLinesRust(text, MAX_OUTPUT_EVENTS, MAX_OUTPUT_LINE_CHARS)
+      : undefined
+    if (rustLines !== undefined) {
+      for (const line of rustLines) {
+        pushLine(entry, { kind, text: line, at: now(), settled: true })
+      }
+      return
+    }
+    const lines = text.split('\n').slice(-MAX_OUTPUT_EVENTS)
+    for (const line of lines) {
       if (line.trim() === '') continue
       pushLine(entry, { kind, text: line, at: now(), settled: true })
     }
@@ -279,21 +437,57 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
     const state = entry.state
     const last = state.outputEvents.at(-1)
     if (last === undefined || last.settled === true || last.kind !== kind) {
-      if (last !== undefined && last.settled !== true) last.settled = true
+      if (last !== undefined && last.settled !== true) replaceTail(state, { ...last, settled: true })
       pushLine(entry, { kind, text: '', at: now(), settled: false })
     }
     const tail = state.outputEvents.at(-1)!
+    // A newline-free delta never splits: cap the open tail in one shot.
+    if (text.indexOf('\n') === -1) {
+      if (tail.text.length <= MAX_OUTPUT_LINE_CHARS) replaceTail(state, { ...tail, text: capLine(tail.text + text) })
+      return
+    }
+    if (streamShouldBatch(text)) {
+      const combined = tail.text + text
+      const split = streamShouldUseRust(text)
+        ? activityStreamSplitRust(combined, MAX_OUTPUT_EVENTS, MAX_OUTPUT_LINE_CHARS)
+        : undefined
+      if (split !== undefined) {
+        applyStreamSplit(
+          entry,
+          tail,
+          kind,
+          split.first,
+          split.hasNewline,
+          split.totalMiddle,
+          split.middle,
+          split.rest,
+        )
+        return
+      }
+      const parts = combined.split('\n')
+      const middleStart = Math.max(1, parts.length - 1 - MAX_OUTPUT_EVENTS)
+      applyStreamSplit(
+        entry,
+        tail,
+        kind,
+        parts[0]!,
+        true,
+        parts.length - 2,
+        parts.slice(middleStart, parts.length - 1),
+        parts[parts.length - 1] ?? '',
+      )
+      return
+    }
     const parts = `${tail.text}${text}`.split('\n')
     // A streamed line stops growing at the cap (its cut text stays as is
     // until the line ends).
-    tail.text = tail.text.length > MAX_OUTPUT_LINE_CHARS ? tail.text : capLine(parts[0]!)
+    const first = tail.text.length > MAX_OUTPUT_LINE_CHARS ? tail.text : capLine(parts[0]!)
     if (parts.length > 1) {
-      tail.settled = true
+      replaceTail(state, { ...tail, text: first, settled: true })
       for (const middle of parts.slice(1, -1)) pushLine(entry, { kind, text: middle, at: now(), settled: true })
       const rest = parts.at(-1) ?? ''
       if (rest !== '') pushLine(entry, { kind, text: rest, at: now(), settled: false })
-    }
-    state.output = state.outputEvents.map(item => item.text)
+    } else if (first !== tail.text) replaceTail(state, { ...tail, text: first })
   }
 
   /** Put back the lines a superseded streamed attempt replaced. */
@@ -307,7 +501,7 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
 
   const flushTail = (entry: SubagentEntry): void => {
     const last = entry.state.outputEvents.at(-1)
-    if (last !== undefined && last.settled !== true) last.settled = true
+    if (last !== undefined && last.settled !== true) replaceTail(entry.state, { ...last, settled: true })
   }
 
   const applyUsage = (entry: SubagentEntry, usage: SubagentUsage | undefined): void => {
@@ -339,6 +533,7 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
       if (subagents.size <= MAX_SUBAGENTS) break
       if (isLiveSubagent(entry.state.status)) continue
       subagents.delete(id)
+      orderDirty = true
       if (entry.lane !== undefined && lanes.get(entry.lane) === id) lanes.delete(entry.lane)
     }
   }
@@ -351,6 +546,7 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
     if (entry !== undefined && entry.state.agentId !== event.agentId) {
       // The lane's subagent learned its own id: re-key it.
       subagents.delete(entry.state.agentId)
+      orderDirty = true
       entry.state.agentId = event.agentId
       subagents.set(event.agentId, entry)
     }
@@ -374,6 +570,7 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
         confirmed: false,
       }
       subagents.set(event.agentId, entry)
+      orderDirty = true
       trimSubagents()
     } else {
       const state = entry.state
@@ -444,12 +641,12 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
     if (options.summary !== undefined && options.summary !== '') state.summary = options.summary
     if (status === 'failed') state.error = options.summary !== undefined && options.summary !== '' ? oneLine(options.summary, RESULT_PREVIEW) : t('subagent-status-failed')
     // A settled subagent runs no tools any more.
-    for (const tool of state.toolCalls) {
-      if (tool.status === 'running') {
-        tool.status = status === 'completed' ? 'completed' : 'failed'
-        tool.endedAt = time
-      }
+    const tools = toolMapOf(entry)
+    for (const [key, tool] of tools) {
+      if (tool.status !== 'running') continue
+      tools.set(key, { ...tool, status: status === 'completed' ? 'completed' : 'failed', endedAt: time })
     }
+    entry.tools = undefined
     entry.inferred = options.inferred === true
     return true
   }
@@ -472,14 +669,21 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
   }
 
   const recordTool = (entry: SubagentEntry, input: SubagentToolCall): void => {
-    const tools = entry.state.toolCalls
-    const current = input.id === undefined ? undefined : tools.find(tool => tool.id === input.id)
-    if (current !== undefined) Object.assign(current, input)
-    else tools.push(input)
-    if (tools.length > MAX_TOOL_CALLS) {
-      const settled = tools.findIndex(tool => tool.status !== 'running')
-      tools.splice(settled === -1 ? 0 : settled, 1)
+    const tools = toolMapOf(entry)
+    const existing = input.id === undefined ? undefined : tools.get(input.id)
+    if (existing !== undefined) tools.set(input.id!, { ...existing, ...input })
+    else {
+      tools.set(input.id ?? Symbol('tool'), input)
+      if (tools.size > MAX_TOOL_CALLS) {
+        let victim: string | symbol | undefined
+        for (const [key, tool] of tools) {
+          if (victim === undefined) victim = key
+          if (tool.status !== 'running') { victim = key; break }
+        }
+        if (victim !== undefined) tools.delete(victim)
+      }
     }
+    entry.tools = undefined
   }
 
   const applyLane = (lane: string, event: LaneEvent): void => {
@@ -489,13 +693,13 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
       case 'assistant.attempt.start':
         restoreAttempt(entry)
         flushTail(entry)
-        entry.attempt = { id: event.attemptId, before: entry.state.outputEvents.map(line => ({ ...line })) }
+        entry.attempt = { id: event.attemptId, before: [...entry.state.outputEvents] }
         break
       case 'assistant.delta': {
         if (entry.attempt === undefined || entry.attempt.id !== event.attemptId) {
           restoreAttempt(entry)
           flushTail(entry)
-          entry.attempt = { id: event.attemptId, before: entry.state.outputEvents.map(line => ({ ...line })) }
+          entry.attempt = { id: event.attemptId, before: [...entry.state.outputEvents] }
         }
         const delta = event.delta
         if (delta.kind === 'text') appendText(entry, 'text', delta.text)
@@ -525,15 +729,17 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
         break
       }
       case 'tool.result': {
-        const tool = entry.state.toolCalls.find(item => item.id === event.callId)
+        const tools = toolMapOf(entry)
+        const tool = tools.get(event.callId)
         if (tool === undefined) return
-        tool.status = event.isError ? 'failed' : 'completed'
-        tool.endedAt = event.time
-        if (event.isError) tool.error = oneLine(event.errorText ?? '', RESULT_PREVIEW) ?? t('subagent-status-failed')
+        const next: SubagentToolCall = { ...tool, status: event.isError ? 'failed' : 'completed', endedAt: event.time }
+        if (event.isError) next.error = oneLine(event.errorText ?? '', RESULT_PREVIEW) ?? t('subagent-status-failed')
         else {
           const result = oneLine(event.text, RESULT_PREVIEW)
-          if (result !== undefined) tool.resultPreview = result
+          if (result !== undefined) next.resultPreview = result
         }
+        tools.set(event.callId, next)
+        entry.tools = undefined
         break
       }
       case 'tool.progress':
@@ -564,17 +770,28 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
     ...(state.progress === undefined ? {} : { progress: state.progress }),
     startedAt: state.startedAt,
     ...(state.finishedAt === undefined ? {} : { finishedAt: state.finishedAt }),
-    outputLines: [...state.outputLines],
+    outputLines: state.outputLines,
   })
 
-  const publishJobs = (): void => {
-    getState().backgroundJobs = [...jobs.values()].map(entry => ({ ...entry.state, outputLines: [...entry.state.outputLines] }))
+  const publishJob = (entry: JobEntry): void => {
+    if (jobOrderDirty || entry.index === undefined) {
+      const entries = [...jobs.values()]
+      publishedJobs = entries.map(item => ({ ...item.state }))
+      for (let index = 0; index < entries.length; index += 1) entries[index]!.index = index
+      jobOrderDirty = false
+      getState().backgroundJobs = publishedJobs
+      return
+    }
+    const next = publishedJobs.slice()
+    next[entry.index] = { ...entry.state }
+    publishedJobs = next
+    getState().backgroundJobs = next
   }
 
   const syncJob = (entry: JobEntry): void => {
     let row = entry.row
     if (row === undefined) {
-      if (!isLiveJob(entry.state.status)) return publishJobs()
+      if (!isLiveJob(entry.state.status)) return publishJob(entry)
       row = { id: deps.rowIds.value++, kind: 'job', text: jobDisplayTitle(entry.state), job: undefined }
       entry.row = row
       getState().rows.push(row)
@@ -582,7 +799,7 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
     row.job = jobView(entry.state)
     row.text = jobDisplayTitle(entry.state)
     touch(row)
-    publishJobs()
+    publishJob(entry)
   }
 
   const trimJobs = (): void => {
@@ -591,6 +808,7 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
       if (jobs.size <= MAX_JOBS) break
       if (isLiveJob(entry.state.status)) continue
       jobs.delete(id)
+      jobOrderDirty = true
     }
   }
 
@@ -648,6 +866,7 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
         failures: 0,
       }
       jobs.set(event.taskId, entry)
+      jobOrderDirty = true
       trimJobs()
     } else {
       if (event.command !== undefined) entry.state.command = event.command
@@ -695,9 +914,34 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
   const outputJob = (event: AgentEventOf<'task.output'>): void => {
     const entry = jobs.get(event.taskId)
     if (entry === undefined || event.text === '') return
-    const lines = event.text.split(/\r?\n/u).map(line => line.replace(/\s+$/u, '')).filter(line => line !== '').map(text => ({ text }))
+    const text = event.text
+    const rustLines = text.length >= ACTIVITY_OUTPUT_RUST_MIN_CHARS
+      ? activityOutputTailLinesRust(text, ACTIVITY_TAIL_LINES)
+      : undefined
+    let lines: BackgroundJobOutputLine[]
+    if (rustLines !== undefined) {
+      lines = rustLines.map(text => ({ text }))
+    } else if (text.indexOf('\n') === -1 && text.indexOf('\r') === -1) {
+      const line = text.trimEnd()
+      if (line === '') return
+      lines = [{ text: line }]
+    } else {
+      lines = []
+      for (const raw of text.split(/\r?\n/u)) {
+        const line = raw.trimEnd()
+        if (line !== '') lines.push({ text: line })
+      }
+    }
     if (lines.length === 0) return
-    entry.state.outputLines = [...entry.state.outputLines, ...lines].slice(-ACTIVITY_TAIL_LINES)
+    if (lines.length >= ACTIVITY_TAIL_LINES) {
+      entry.state.outputLines = lines.slice(lines.length - ACTIVITY_TAIL_LINES)
+    } else {
+      const old = entry.state.outputLines
+      const keep = ACTIVITY_TAIL_LINES - lines.length
+      entry.state.outputLines = old.length > keep
+        ? [...old.slice(old.length - keep), ...lines]
+        : old.length === 0 ? lines : [...old, ...lines]
+    }
     entry.state.lastOutputAt = event.time
     syncJob(entry)
   }
@@ -801,13 +1045,21 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
       if (disposed || jobs.get(entry.state.id) !== entry) return
       entry.failures = 0
       if (settled) entry.finalRead = true
-      const lines: BackgroundJobOutputLine[] = []
-      for (const raw of text.split(/\r?\n/u)) {
-        // A carriage return rewrites its line (progress output): keep the last form.
-        const line = (raw.split('\r').at(-1) ?? '').replace(/\s+$/u, '')
-        if (line !== '') lines.push({ text: line })
+      const rustLines = text.length >= ACTIVITY_FILE_RUST_MIN_CHARS
+        ? activityFileTailLinesRust(text, ACTIVITY_TAIL_LINES)
+        : undefined
+      let tail: BackgroundJobOutputLine[]
+      if (rustLines !== undefined) {
+        tail = rustLines.map(line => ({ text: line }))
+      } else {
+        const lines: BackgroundJobOutputLine[] = []
+        for (const raw of text.split(/\r?\n/u)) {
+          // A carriage return rewrites its line (progress output): keep the last form.
+          const line = (raw.split('\r').at(-1) ?? '').trimEnd()
+          if (line !== '') lines.push({ text: line })
+        }
+        tail = lines.slice(-ACTIVITY_TAIL_LINES)
       }
-      const tail = lines.slice(-ACTIVITY_TAIL_LINES)
       const before = entry.state.outputLines
       if (tail.length === before.length && tail.every((line, index) => line.text === before[index]?.text)) return
       entry.state.outputLines = tail
@@ -925,6 +1177,10 @@ export function createActivityProjection(getState: () => ActivityState, deps: Ac
     subagents.clear()
     lanes.clear()
     jobs.clear()
+    publishedSubagents = []
+    orderDirty = false
+    publishedJobs = []
+    jobOrderDirty = false
     agentMessages.length = 0
     watchers.clear()
     stopTimer()

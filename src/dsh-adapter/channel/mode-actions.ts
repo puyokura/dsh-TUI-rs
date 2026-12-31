@@ -9,6 +9,12 @@ import type { ChannelState } from './types.js'
 import { snapshotLiveSessionEvents } from '../compat/liveSession.js'
 import { agentCapabilityEvidence, resolveAgentCapabilities } from './capabilities.js'
 import type { DshChannelBinding } from './binding.js'
+import {
+  foldApprovalPolicy,
+  foldModeEvents,
+  foldPlanActive,
+  foldSandboxMode,
+} from './mode-event-folds.js'
 
 type Binding = DshChannelBinding
 type ModeState = Pick<ChannelState, 'mode' | 'modeIndex' | 'emit'>
@@ -64,51 +70,20 @@ export function createModeActions(
   type ModeCapture = ReturnType<Binding['capture']>
   const current = (capture: ModeCapture): boolean => owner.current() && binding.isCurrent(capture)
   const capturedSession = (capture: ModeCapture) => capture.agent.session
-// Session-mode folds: last-wins projections over the session log. The
-// event types are registered by dsh-plan-mode / dsh-sandbox-policy /
-// dsh-user-approval and are NOT in this package's typed SessionEvent
-// union, so they are matched by name through casts — the same pattern as
-// `agent-preset/selected` in renderEvent and the goal projection above.
-const foldPlanActive = (events: readonly SessionEvent[]): boolean => {
-  let active = false
-  for (const event of events) {
-    if ((event as { type: string }).type === 'plan/mode') {
-      active = (event.data as unknown as { active?: boolean }).active === true
-    }
-  }
-  return active
-}
-const foldSandboxMode = (events: readonly SessionEvent[]): string | undefined => {
-  let mode: string | undefined
-  for (const event of events) {
-    if ((event as { type: string }).type === 'sandbox/mode') {
-      const value = (event.data as unknown as { mode?: string }).mode
-      if (typeof value === 'string') mode = value
-    }
-  }
-  return mode
-}
-const foldApprovalPolicy = (events: readonly SessionEvent[]): string | undefined => {
-  let policy: string | undefined
-  for (const event of events) {
-    if ((event as { type: string }).type === 'approval/policy') {
-      const value = (event.data as unknown as { policy?: string }).policy
-      if (typeof value === 'string') policy = value
-    }
-  }
-  return policy
-}
+// Session-mode folds for plan/mode, sandbox/mode, approval/policy and
+// permission/preset live in mode-event-folds.ts, cached per snapshot array.
 
 /** First configured mode whose declared atoms all match the folds;
  *  undeclared atoms are wildcards; no match → index 0 (the base mode).
  *  Matching is exact: a fresh session has no `approval/policy` event, so
  *  a mode declaring `approval: 'ask'` never falsely matches it. */
 const deriveModeIndex = (events: readonly SessionEvent[]): number => {
+  const folds = foldModeEvents(events)
   const index = sessionModes.findIndex(
     spec =>
-      (spec.plan === undefined || foldPlanActive(events) === spec.plan) &&
-      (spec.sandbox === undefined || foldSandboxMode(events) === spec.sandbox) &&
-      (spec.approval === undefined || foldApprovalPolicy(events) === spec.approval),
+      (spec.plan === undefined || folds.planActive === spec.plan) &&
+      (spec.sandbox === undefined || folds.sandbox === spec.sandbox) &&
+      (spec.approval === undefined || folds.approval === spec.approval),
   )
   return index >= 0 ? index : 0
 }
@@ -129,8 +104,7 @@ const refreshMode = (): void => {
   const explicitPlanExits = new WeakSet<object>()
 
 const modePermissions = (events: readonly SessionEvent[]): SessionModeSpec => {
-  const sandbox = foldSandboxMode(events)
-  const approval = foldApprovalPolicy(events)
+  const { sandbox, approval } = foldModeEvents(events)
   return {
     id: 'restore',
     ...(sandbox === 'read-only' || sandbox === 'workspace-write' || sandbox === 'danger-full-access'

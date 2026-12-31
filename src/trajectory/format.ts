@@ -7,8 +7,11 @@
  */
 
 import { stringWidth } from '../ink/stringWidth.js'
+import { truncateEndSafeRust } from '../ink/stringWidth-rust.js'
 import type { Theme } from '../theme.js'
 import type { TrajKind } from '../dsh-adapter/types.js'
+
+const NON_ASCII_TEXT = /[^\x00-\x7f]/
 
 /**
  * Truncate to a terminal DISPLAY width, CJK-aware (a wide char costs two
@@ -23,6 +26,10 @@ import type { TrajKind } from '../dsh-adapter/types.js'
  */
 export function truncateWidth(text: string, maxWidth: number): string {
   if (maxWidth <= 0) return ''
+  if (text.length >= 64 && (text.length >= 256 || NON_ASCII_TEXT.test(text))) {
+    const rust = truncateEndSafeRust(text, maxWidth)
+    if (rust !== undefined) return rust
+  }
   if (stringWidth(text) <= maxWidth) return text
   let width = 0
   let out = ''

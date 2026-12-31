@@ -1,5 +1,6 @@
 import { extname, isAbsolute, join } from 'node:path'
 import { extractMentions } from '../../utils/mentions.js'
+import { shouldUseLineSliceRust, sliceLinesRust } from '../../utils/line-slice-rust.js'
 import { basename } from './paths.js'
 import { expandHomePrefix } from '../../utils/paths.js'
 import { COMPOSER_IMAGE_TOKEN } from './composer-images.js'
@@ -49,6 +50,45 @@ export async function tryResolveMention(fs: MentionFs, absolute: string): Promis
     return { target, info }
   } catch {
     return undefined
+  }
+}
+
+/** Header and body of an `@file#Lstart-end` attachment, using the Rust line
+ *  slice on large inputs and clamping or noting an out-of-range request. */
+export function mentionRangeBody(
+  content: string,
+  shownPath: string,
+  startLine: number,
+  endLine: number | undefined,
+): { readonly header: string; readonly body: string } {
+  const rust = shouldUseLineSliceRust(content)
+    ? sliceLinesRust(content, startLine, endLine ?? startLine, false)
+    : undefined
+  if (rust !== undefined) {
+    if (!rust.found) {
+      const count = rust.lineCount
+      return {
+        header: `<attached-file path="${shownPath}" lines="${startLine}-${endLine}" note="requested lines beyond EOF (file has ${count} line${count === 1 ? '' : 's'}); whole file attached">`,
+        body: content,
+      }
+    }
+    const resolvedEnd = rust.endLine
+    return {
+      header: `<attached-file path="${shownPath}" lines="${startLine}${resolvedEnd === startLine ? '' : `-${resolvedEnd}`}">`,
+      body: rust.body,
+    }
+  }
+  const lines = content.split('\n')
+  if (startLine > lines.length) {
+    return {
+      header: `<attached-file path="${shownPath}" lines="${startLine}-${endLine}" note="requested lines beyond EOF (file has ${lines.length} line${lines.length === 1 ? '' : 's'}); whole file attached">`,
+      body: content,
+    }
+  }
+  const resolvedEnd = Math.min(endLine ?? startLine, lines.length)
+  return {
+    header: `<attached-file path="${shownPath}" lines="${startLine}${resolvedEnd === startLine ? '' : `-${resolvedEnd}`}">`,
+    body: lines.slice(startLine - 1, resolvedEnd).join('\n'),
   }
 }
 
@@ -210,14 +250,9 @@ export async function expandMentions(
           // to the whole file with an in-band note — never a silent
           // empty attach. Line ranges never apply to literal-fallback
           // hits (those files really are named `…#L…`, no suffix typed).
-          const lines = content.split('\n')
-          if (mention.startLine > lines.length) {
-            header = `<attached-file path="${shownPath}" lines="${mention.startLine}-${mention.endLine}" note="requested lines beyond EOF (file has ${lines.length} line${lines.length === 1 ? '' : 's'}); whole file attached">`
-          } else {
-            const endLine = Math.min(mention.endLine ?? mention.startLine, lines.length)
-            header = `<attached-file path="${shownPath}" lines="${mention.startLine}${endLine === mention.startLine ? '' : `-${endLine}`}">`
-            body = lines.slice(mention.startLine - 1, endLine).join('\n')
-          }
+          const range = mentionRangeBody(content, shownPath, mention.startLine, mention.endLine)
+          header = range.header
+          body = range.body
         }
         if (body.length > cap) {
           body = body.slice(0, cap)

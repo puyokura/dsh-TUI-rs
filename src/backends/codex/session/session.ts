@@ -184,7 +184,9 @@ export async function openCodexSession(deps: CodexSessionDeps): Promise<AgentSes
       seen = { started: new Set(), completed: new Set(), ended: false }
       seenTurns.set(id, seen)
       if (seenTurns.size > 64) {
-        const oldest = [...seenTurns.keys()].find(key => key !== ctx.turnId)
+        const iterator = seenTurns.keys()
+        let oldest = iterator.next().value
+        if (oldest === ctx.turnId) oldest = iterator.next().value
         if (oldest !== undefined) seenTurns.delete(oldest)
       }
     }
@@ -391,6 +393,8 @@ export async function openCodexSession(deps: CodexSessionDeps): Promise<AgentSes
     ctx.attempt = undefined
     ctx.openTools.clear()
     ctx.anchorTurns.clear()
+    ctx.anchorOrder.length = 0
+    ctx.anchorOrderPos = 0
     ctx.turnUsage = undefined
     ctx.compactionSeen = false
     lastDiff = undefined

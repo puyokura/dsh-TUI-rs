@@ -44,7 +44,9 @@ function textOfContent(content: unknown): string | undefined {
  */
 export function collectRecentActivity(events: readonly SessionEvent[], limitChars: number): string {
   const entries: Array<{ role: 'user' | 'assistant'; text: string }> = []
-  for (const event of events) {
+  const maxEntries = RECAP_RECENT_TURNS * 2
+  for (let index = events.length - 1; index >= 0 && entries.length < maxEntries; index -= 1) {
+    const event = events[index]!
     const record = event as unknown as Record<string, unknown>
     if (record['type'] === 'user/message') {
       const data = record['data'] as Record<string, unknown> | undefined
@@ -60,7 +62,8 @@ export function collectRecentActivity(events: readonly SessionEvent[], limitChar
     }
   }
 
-  const tail = entries.slice(-RECAP_RECENT_TURNS * 2)
+  entries.reverse()
+  const tail = entries
   let budget = limitChars
   // Admit NEWEST first: the recap exists to summarize where the session
   // STANDS, so the most recent exchanges must survive a long entry eating

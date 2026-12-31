@@ -19,25 +19,23 @@
 import type { AgentEvent, AgentEventOf, ImageRef, PendingItem } from '../../../agent/events.js'
 import { claudeText } from '../text.js'
 import { arr, num, rec, str, type Rec } from '../narrow.js'
-import { BASH_OUTPUT, narrationOf } from './content.js'
-import { createAttemptTranslator, MAX_SETTLED_ATTEMPTS } from './attempts.js'
+import { BASH_OUTPUT } from './content.js'
+import { createAttemptTranslator, MAX_SETTLED_ATTEMPTS, narrationOfAttempt } from './attempts.js'
 import { createLaneTranslator } from './lanes.js'
 import { createMessageTranslator } from './messages.js'
 import { createSystemTranslator } from './system.js'
 import { createTaskTools } from './tasks.js'
 import type { ClaudeActivityState, ClaudeTranslatorOptions, ClaudeUserRows, OpenAttempt, RegisteredInput, TrackedTask } from './types.js'
 
+type TranslatorContext = Parameters<typeof createAttemptTranslator>[0]
+  & Parameters<typeof createSystemTranslator>[0]
+  & Parameters<typeof createLaneTranslator>[0]
+  & Parameters<typeof createMessageTranslator>[0]
+
 /** Create one translator; it serves exactly one session's stream. */
 export function createClaudeTranslator(options: ClaudeTranslatorOptions) {
   const now = options.now ?? Date.now
   const debug = options.debug ?? (() => undefined)
-  let userRows = options.userRows
-  let seq = options.start?.seq ?? 0
-  let turn = options.start?.turn ?? 0
-  let turnOpen = false
-  let step = 0
-  let stepOpen = false
-  let attempt: OpenAttempt | undefined
   /** API message ids already settled (late duplicate blocks are ignored);
    *  only the most recent {@link MAX_SETTLED_ATTEMPTS} are remembered. */
   const settledAttempts = new Set<string>()
@@ -49,18 +47,6 @@ export function createClaudeTranslator(options: ClaudeTranslatorOptions) {
   /** Inputs the channel still shows as queued (pending previews). */
   const pending = new Map<string, PendingItem>()
 
-  /** The model and permission mode the session runs, as last confirmed
-   *  (init, status frames, `message_start`, or a control request the
-   *  session made — see `noteModel` / `noteMode`). */
-  let currentModel = options.start?.model ?? ''
-  let currentMode: string | undefined
-  /** The next synthetic user message is a compaction summary. */
-  let summaryExpected = false
-  /** A `/compact` this session pushed is in flight (manual trigger). */
-  let compactRequested = false
-  /** A background task just reported: the CLI's next unprompted turn is the
-   *  model reacting to it (a notification turn, not a user turn). */
-  let notificationTurnExpected = false
   /**
    * What each started task is, from its `task_started`: a subagent, a
    * background job, or a foreground tool's progress report. Its
@@ -85,43 +71,53 @@ export function createClaudeTranslator(options: ClaudeTranslatorOptions) {
 
   const tasks = createTaskTools(options)
 
-  /** Wall clock the open (or last) turn began (the activity fold's anchor). */
-  let turnTime = 0
-  /** Main-lane tool results settled in the open turn (the fold's toolCount). */
-  let toolResults = 0
-  /** The turn's latest complete ⏵ narration line (survives the attempt
-   *  that streamed it — the working line keeps narrating between responses,
-   *  like the DSH plugin's freshness window). */
-  let narrated: string | undefined
-
-  const nextSeq = (): number => ++seq
-  const { closeStep, openTurn, settleAttempt, ensureAttempt, delta, translateStream, translateResult, forceCloseTurn } = createAttemptTranslator({
-    now,
-    nextSeq,
+  /** Shared mutable translator state and dependencies. Plain properties (not
+   *  accessor shims) keep every hot translator closure directly optimized. */
+  const context = {
+    options,
+    userRows: options.userRows,
+    seq: options.start?.seq ?? 0,
+    turn: options.start?.turn ?? 0,
+    turnOpen: false,
+    step: 0,
+    stepOpen: false,
+    attempt: undefined as OpenAttempt | undefined,
+    /** The model and permission mode the session runs, as last confirmed
+     *  (init, status frames, `message_start`, or a control request — see
+     *  `noteModel` / `noteMode`). */
+    currentModel: options.start?.model ?? '',
+    currentMode: undefined as string | undefined,
+    /** The next synthetic user message is a compaction summary. */
+    summaryExpected: false,
+    /** A `/compact` this session pushed is in flight (manual trigger). */
+    compactRequested: false,
+    /** A background task just reported: the CLI's next unprompted turn is
+     *  the model reacting to it (a notification turn, not a user turn). */
+    notificationTurnExpected: false,
+    /** Wall clock the open (or last) turn began (the activity fold's anchor). */
+    turnTime: 0,
+    /** Main-lane tool results settled in the open turn. */
+    toolResults: 0,
+    /** The turn's latest complete ⏵ narration line. */
+    narrated: undefined as string | undefined,
     settledAttempts,
-    get stepOpen() { return stepOpen },
-    set stepOpen(value) { stepOpen = value },
-    get step() { return step },
-    set step(value) { step = value },
-    get turn() { return turn },
-    set turn(value) { turn = value },
-    get turnOpen() { return turnOpen },
-    set turnOpen(value) { turnOpen = value },
-    get turnTime() { return turnTime },
-    set turnTime(value) { turnTime = value },
-    get toolResults() { return toolResults },
-    set toolResults(value) { toolResults = value },
-    get narrated() { return narrated },
-    set narrated(value) { narrated = value },
-    get notificationTurnExpected() { return notificationTurnExpected },
-    set notificationTurnExpected(value) { notificationTurnExpected = value },
-    get currentModel() { return currentModel },
-    set currentModel(value) { currentModel = value },
-    get attempt() { return attempt },
-    set attempt(value) { attempt = value },
-    get compactRequested() { return compactRequested },
-    set compactRequested(value) { compactRequested = value },
-  })
+    openCalls,
+    inputs,
+    deniedReasons,
+    outputFiles,
+    tasks,
+    taskKinds,
+    taskInfo,
+    laneTasks,
+    hiddenTasks,
+    now,
+    debug,
+  } as unknown as TranslatorContext
+  context.nextSeq = (): number => ++context.seq
+  const nextSeq = context.nextSeq
+  const attemptFns = createAttemptTranslator(context)
+  Object.assign(context, attemptFns)
+  const { closeStep, openTurn, settleAttempt, ensureAttempt, delta, translateStream, translateResult, forceCloseTurn } = attemptFns
 
   /** The user row for a confirmed input (lifecycle `started` / replay echo). */
   const confirmInput = (out: AgentEvent[], uuid: string): void => {
@@ -142,13 +138,14 @@ export function createClaudeTranslator(options: ClaudeTranslatorOptions) {
     // A `!!` command's output sent on to the model (or the CLI's own bash
     // mode output): not a bubble — its output row (the channel showed it
     // live; a replay restores it).
-    const output = BASH_OUTPUT.exec(input.text)
+    const output = input.text.startsWith('<bash-stdout>') ? BASH_OUTPUT.exec(input.text) : null
     if (output !== null) {
-      out.push({ type: 'user.message', id: uuid, anchor: uuid, seq: nextSeq(), turn, time: now(), source: 'command-output', text: output[1]!.trim(), blocks: [{ type: 'text', text: input.text }] })
+      out.push({ type: 'user.message', id: uuid, anchor: uuid, seq: nextSeq(), turn: context.turn, time: now(), source: 'command-output', text: output[1]!.trim(), blocks: [{ type: 'text', text: input.text }] })
       return
     }
-    out.push({ type: 'user.message', id: uuid, anchor: uuid, seq: nextSeq(), turn, time: now(), source: 'user', text: input.text, blocks: [{ type: 'text', text: input.text }], ...(input.images === undefined || input.images.length === 0 ? {} : { images: input.images }) })
+    out.push({ type: 'user.message', id: uuid, anchor: uuid, seq: nextSeq(), turn: context.turn, time: now(), source: 'user', text: input.text, blocks: [{ type: 'text', text: input.text }], ...(input.images === undefined || input.images.length === 0 ? {} : { images: input.images }) })
   }
+  context.confirmInput = confirmInput
 
   const translateLifecycle = (message: Rec): AgentEvent[] => {
     const uuid = str(message.command_uuid)
@@ -157,7 +154,7 @@ export function createClaudeTranslator(options: ClaudeTranslatorOptions) {
     const out: AgentEvent[] = []
     switch (state) {
       case 'started':
-        if (userRows === 'lifecycle') {
+        if (context.userRows === 'lifecycle') {
           confirmInput(out, uuid)
           break
         }
@@ -208,11 +205,11 @@ export function createClaudeTranslator(options: ClaudeTranslatorOptions) {
     for (const [callId, call] of openCalls) if (call.lane === undefined) openCalls.delete(callId)
     deniedReasons.clear()
     settledAttempts.clear()
-    summaryExpected = false
-    compactRequested = false
-    notificationTurnExpected = false
-    narrated = undefined
-    toolResults = 0
+    context.summaryExpected = false
+    context.compactRequested = false
+    context.notificationTurnExpected = false
+    context.narrated = undefined
+    context.toolResults = 0
     // Foreground tasks of the old conversation are gone with it (their
     // notification never comes); background ones keep their identity.
     for (const [taskId, kind] of [...taskKinds]) {
@@ -224,68 +221,13 @@ export function createClaudeTranslator(options: ClaudeTranslatorOptions) {
     }
   }
 
-  const { translateSystem, rateLimitNotice } = createSystemTranslator({
-    options,
-    taskKinds,
-    taskInfo,
-    laneTasks,
-    outputFiles,
-    hiddenTasks,
-    openCalls,
-    deniedReasons,
-    now,
-    debug,
-    openTurn,
-    delta,
-    forceCloseTurn,
-    get currentModel() { return currentModel },
-    set currentModel(value) { currentModel = value },
-    get currentMode() { return currentMode },
-    set currentMode(value) { currentMode = value },
-    get summaryExpected() { return summaryExpected },
-    set summaryExpected(value) { summaryExpected = value },
-    get notificationTurnExpected() { return notificationTurnExpected },
-    set notificationTurnExpected(value) { notificationTurnExpected = value },
-    get turnOpen() { return turnOpen },
-    get compactRequested() { return compactRequested },
-    get attempt() { return attempt },
-  })
-  const { delegation, translateLane } = createLaneTranslator({
-    options,
-    openCalls,
-    outputFiles,
-    now,
-    nextSeq,
-    debug,
-    get seq() { return seq },
-    get turn() { return turn },
-    get step() { return step },
-  })
-  const { translateAssistant, translateUser } = createMessageTranslator({
-    options,
-    inputs,
-    openCalls,
-    deniedReasons,
-    outputFiles,
-    tasks,
-    now,
-    nextSeq,
-    debug,
-    ensureAttempt,
-    settleAttempt,
-    confirmInput,
-    delegation,
-    get userRows() { return userRows },
-    get seq() { return seq },
-    get turn() { return turn },
-    get step() { return step },
-    get currentMode() { return currentMode },
-    set currentMode(value) { currentMode = value },
-    get toolResults() { return toolResults },
-    set toolResults(value) { toolResults = value },
-    get summaryExpected() { return summaryExpected },
-    set summaryExpected(value) { summaryExpected = value },
-  })
+  const systemFns = createSystemTranslator(context)
+  Object.assign(context, systemFns)
+  const { translateSystem, rateLimitNotice } = systemFns
+  const laneFns = createLaneTranslator(context)
+  Object.assign(context, laneFns)
+  const { delegation, translateLane } = laneFns
+  const { translateAssistant, translateAssistantBody, translateUser, translateUserRecord } = createMessageTranslator(context)
 
   /** Translate one SDK message (declared or not). */
   const translate = (raw: unknown): readonly AgentEvent[] => {
@@ -344,13 +286,15 @@ export function createClaudeTranslator(options: ClaudeTranslatorOptions) {
 
   return {
     translate,
+    translateAssistantBody,
+    translateUserRecord,
     forceCloseTurn,
     /** A pushed input: its text becomes the user row once the CLI confirms
      *  it; a queued placement is a pending preview until then. */
     registerInput(uuid: string, text: string, placement: RegisteredInput['placement'], images?: readonly ImageRef[]): void {
       inputs.set(uuid, { text, placement, ...(images === undefined || images.length === 0 ? {} : { images }) })
       if (placement === 'steer' || placement === 'followup') pending.set(uuid, { id: uuid, text, placement })
-      if (text.trim() === '/compact') compactRequested = true
+      if (text.trim() === '/compact') context.compactRequested = true
     },
     /** Forget an input the session failed to push. */
     unregisterInput(uuid: string): void {
@@ -382,27 +326,27 @@ export function createClaudeTranslator(options: ClaudeTranslatorOptions) {
     },
     /** Switch the user-row source once the CLI's capabilities are known. */
     setUserRows(mode: ClaudeUserRows): void {
-      userRows = mode
+      context.userRows = mode
     },
     clearInterruptedCalls(): void { clearMainCalls() },
     /** The model as last confirmed ('' before the first init). */
-    get model(): string { return currentModel },
+    get model(): string { return context.currentModel },
     /** The permission mode as last confirmed. */
-    get mode(): string | undefined { return currentMode },
+    get mode(): string | undefined { return context.currentMode },
     /** A model the session switched to by control request: tracked, and
      *  reported once (a later identical init/message_start stays quiet). */
     noteModel(model: string): AgentEvent[] {
-      if (model === '' || model === currentModel) return []
-      currentModel = model
+      if (model === '' || model === context.currentModel) return []
+      context.currentModel = model
       return [{ type: 'model.changed', model, source: 'user' }]
     },
     /** A permission mode the session set by control request (or started in). */
     noteMode(mode: string): AgentEvent[] {
-      if (mode === currentMode) return []
-      currentMode = mode
+      if (mode === context.currentMode) return []
+      context.currentMode = mode
       return [{ type: 'mode.changed', modeId: mode }]
     },
-    get turnOpen(): boolean { return turnOpen },
+    get turnOpen(): boolean { return context.turnOpen },
     /** The task id a subagent / job id names: a task id itself, or the
      *  delegating call of a subagent `task_started` already named. */
     taskIdOf(id: string): string | undefined {
@@ -420,26 +364,27 @@ export function createClaudeTranslator(options: ClaudeTranslatorOptions) {
       // turn's calls count: a call the turn left unsettled is stale (the CLI
       // moved on), so the working line never shows the last turn's tool.
       let newest: { readonly name: string; readonly input: unknown } | undefined
-      for (const call of openCalls.values()) if (call.turn === turn) newest = call
+      for (const call of openCalls.values()) if (call.turn === context.turn) newest = call
       // The first-created in_progress task that has a spinner line.
       let inProgress: TrackedTask | undefined
       for (const task of tasks.trackedTasks.values()) {
         if (task.status !== 'in_progress' || task.activeForm === undefined || task.activeForm === '') continue
         if (inProgress === undefined || task.seq < inProgress.seq) inProgress = task
       }
+      const attempt = context.attempt
       return {
-        turnOpen,
-        turnStartedAt: turnTime,
+        turnOpen: context.turnOpen,
+        turnStartedAt: context.turnTime,
         openTool: newest === undefined ? undefined : { name: newest.name, input: newest.input },
-        toolCount: toolResults,
+        toolCount: context.toolResults,
         activeForm: inProgress?.activeForm,
-        narration: attempt === undefined ? narrated : narrationOf(attempt.streamText !== '' ? attempt.streamText : attempt.text) ?? narrated,
+        narration: attempt === undefined ? context.narrated : narrationOfAttempt(attempt) ?? context.narrated,
       }
     },
     /** The last turn number used (a resumed session continues after it). */
-    get turnNumber(): number { return turn },
+    get turnNumber(): number { return context.turn },
     /** The last event sequence number used. */
-    get seqNumber(): number { return seq },
+    get seqNumber(): number { return context.seq },
     /** The tracked tasks as serializable resume seeds (replay.ts hands these
      *  to the live translator of the resumed session). */
     taskSeeds: tasks.taskSeeds,
@@ -450,7 +395,7 @@ export function createClaudeTranslator(options: ClaudeTranslatorOptions) {
      */
     openNotificationTurn(): AgentEvent[] {
       const out: AgentEvent[] = []
-      notificationTurnExpected = true
+      context.notificationTurnExpected = true
       openTurn(out, 'system')
       return out
     },

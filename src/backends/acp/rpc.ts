@@ -160,10 +160,13 @@ function lines(onLine: (line: string) => void): (chunk: string) => void {
     let start = 0
     let at = chunk.indexOf('\n')
     while (at >= 0) {
-      const line = !dropping && partial.length + at - start <= MAX_LINE ? (partial + chunk.slice(start, at)).trim() : ''
+      if (!dropping && partial.length + at - start <= MAX_LINE) {
+        const piece = chunk.slice(start, at)
+        const line = (partial === '' ? piece : partial + piece).trim()
+        if (line !== '') onLine(line)
+      }
       partial = ''
       dropping = false
-      if (line !== '') onLine(line)
       start = at + 1
       at = chunk.indexOf('\n', start)
     }
@@ -171,7 +174,10 @@ function lines(onLine: (line: string) => void): (chunk: string) => void {
       if (partial.length + chunk.length - start > MAX_LINE) {
         partial = ''
         dropping = true
-      } else partial += chunk.slice(start)
+      } else if (start < chunk.length) {
+        const tail = chunk.slice(start)
+        partial = partial === '' ? tail : partial + tail
+      }
     }
   }
 }

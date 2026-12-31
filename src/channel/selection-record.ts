@@ -23,6 +23,7 @@ export function replaySelectionAttachment(
     if (block === null || typeof block !== 'object') continue
     const text = (block as { type?: unknown; text?: unknown }).text
     if ((block as { type?: unknown }).type !== 'text' || typeof text !== 'string') continue
+    if (!text.startsWith('<attached-file path="')) continue
     const opened = /^<attached-file path="([^"]+)" selection(?: count="(\d+)")?>\n/.exec(text)
     if (opened === null) continue
     let closed = text.slice(opened[0].length)
@@ -30,7 +31,8 @@ export function replaySelectionAttachment(
     // The builder writes `body\n</attached-file>` — strip the newline the
     // close tag rode on, or every body counts one phantom line.
     if (closed.endsWith('\n')) closed = closed.slice(0, -1)
-    const lines = closed.split('\n').length
+    let lines = 1
+    for (let at = closed.indexOf('\n'); at !== -1; at = closed.indexOf('\n', at + 1)) lines += 1
     // `count` is authoritative when present (the builder always writes it).
     // Blocks persisted before it existed fall back to the old tail heuristic,
     // which misreads a body whose last line is literally the truncation marker.
@@ -39,11 +41,8 @@ export function replaySelectionAttachment(
       lines: counted ?? (closed.endsWith('\n[… truncated]') ? lines - 1 : lines),
       // Reverse escapeSnippetAttr so the replayed indicator shows the path
       // exactly as the live one did (`&` first so entities are not re-baked).
-      path: opened[1]!
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&amp;/g, '&'),
+      path: opened[1]!.replace(/&(lt|gt|quot|amp);/g, entity =>
+        entity === '&lt;' ? '<' : entity === '&gt;' ? '>' : entity === '&quot;' ? '"' : '&'),
     }
   }
   return undefined

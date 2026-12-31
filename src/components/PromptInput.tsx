@@ -39,7 +39,7 @@ import type { TranscriptImage } from '../dsh-adapter/transcript-images.js'
 import type { TuiMentionHost } from '../dsh-adapter/mention-providers.js'
 import type { AttachedContext } from '../adapter/ports/channel-view.js'
 import { applySlashTokenCompletion, isBootSafeCommand, isHiddenCommandName, isLocalCommandName, isUnavailableLocalCommand, parseCommandName, resolveBackendCommandLine, slashTokenAtCaret, workingHoldOf } from '../commands.js'
-import { appendHistory, HISTORY_LIMIT, historyProjectKey, loadHistoryOldestFirst } from '../history.js'
+import { appendHistory, HISTORY_LIMIT, historyProjectKey, loadHistoryOldestFirst, loadHistoryOldestFirstAsync } from '../history.js'
 import { mentionAtCaret } from '../utils/mentions.js'
 import {
   mergeMentionCandidates,
@@ -245,6 +245,7 @@ export function composerImageRefsForText(
   text: string,
   stagedByToken: ReadonlyMap<string, string>,
 ): ComposerImageRef[] {
+  if (stagedByToken.size === 0) return []
   const refs: ComposerImageRef[] = []
   const seen = new Set<string>()
   for (const match of text.matchAll(COMPOSER_IMAGE_TOKEN)) {
@@ -847,6 +848,8 @@ export function PromptInput({
    * (see seedHistory) while a respelled path to the same directory does not.
    * `null` = never seeded; `''` = seeded without a workspace. */
   const historySeededProject = React.useRef<string | null>(null)
+  const historyOwnerProject = React.useRef<string | null>(null)
+  const historyPreloadRef = React.useRef<{ readonly project: string; readonly token: symbol } | null>(null)
   /** Visible `[Image #N]` labels are presentation only; this sidecar carries
    * the non-reusable capability for the current draft. History/rewind text
    * restored without this map can never bind to a later image by accident. */
@@ -1746,10 +1749,61 @@ export function PromptInput({
     if (historySeededProject.current === project) return false
     const interrupted = historyIndex.current >= 0
     historySeededProject.current = project
+    historyOwnerProject.current = project
     history.current = loadHistoryOldestFirst(channel.cwd).map(entry => ({ text: entry.text, images: [] }))
     historyIndex.current = -1
     return interrupted
   }
+
+  // Preload persisted history off the first-submit path. If the user submits
+  // before this finishes, the submit joins the in-flight load and the result
+  // merges behind the persisted prefix; no submit reads the file synchronously.
+  React.useEffect(() => {
+    const project = historyProjectKey(channel.cwd) ?? ''
+    if (historySeededProject.current === project) {
+      historyPreloadRef.current = null
+      return
+    }
+    if (historyIndex.current >= 0) {
+      historyPreloadRef.current = null
+      return
+    }
+    const token = Symbol('history-preload')
+    historyPreloadRef.current = { project, token }
+    void loadHistoryOldestFirstAsync(channel.cwd).then(entries => {
+      const active = historyPreloadRef.current
+      if (active?.token !== token) return
+      historyPreloadRef.current = null
+      if (historySeededProject.current === project) return
+      const existing = historyOwnerProject.current === project ? history.current : []
+      let overlap = 0
+      const maxOverlap = Math.min(entries.length, existing.length)
+      for (let size = maxOverlap; size > 0; size -= 1) {
+        let matches = true
+        for (let index = 0; index < size; index += 1) {
+          if (entries[entries.length - size + index]?.text !== existing[index]?.text) {
+            matches = false
+            break
+          }
+        }
+        if (matches) {
+          overlap = size
+          break
+        }
+      }
+      const merged = [
+        ...entries.slice(0, entries.length - overlap).map(entry => ({ text: entry.text, images: [] as PromptHistoryEntry['images'] })),
+        ...existing,
+      ]
+      history.current = merged.slice(-HISTORY_LIMIT)
+      historyOwnerProject.current = project
+      historySeededProject.current = project
+      historyIndex.current = -1
+    })
+    return () => {
+      if (historyPreloadRef.current?.token === token) historyPreloadRef.current = null
+    }
+  }, [channel.cwd])
 
   /** End the walk and put back the draft it started from. */
   const restoreHistoryDraft = (): void => {
@@ -1763,8 +1817,20 @@ export function PromptInput({
 
   const rememberHistory = (text: string, images: readonly ComposerImageRef[]): void => {
     // Both entries into the walk (a submit and ↑) must see the persisted
-    // prefix, so seed here rather than merging two lists later.
-    seedHistory()
+    // prefix. A preload already in flight owns the disk read and merges this
+    // submit's entry when it lands; only an idle project (no preload) seeds
+    // synchronously here.
+    const project = historyProjectKey(channel.cwd) ?? ''
+    if (historySeededProject.current !== project) {
+      if (historyPreloadRef.current?.project === project) {
+        if (historyOwnerProject.current !== project) {
+          history.current = []
+          historyOwnerProject.current = project
+        }
+      } else {
+        seedHistory()
+      }
+    }
     history.current.push({
       text,
       images: images.map(image => ({ ...image })),

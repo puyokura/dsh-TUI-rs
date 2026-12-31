@@ -8,6 +8,7 @@
 import { actionFor, compactPhrase, continuePhrase, donePhrase, failPhrase, fmtDuration, holidayPhrase, isGitTool, isNight, isWeekend, mixSlot, modelQuip, overflowPhrase, rarePhrase, RARE_CHANCE, thinkingPhrase, toolOpeningPhrase, weekendPhrase, waitingPhrase, waitingReasonPhrase, } from './phrases.js';
 import { feedSessionEvent } from './compat/session-events.js';
 import { langNow, t, withLang } from './lang.js';
+import { cutToWidthRust, estimateTokensRust, extractNarrationRust, sanitizeFragmentRust, sanitizeFragmentShortenRust, shortenRust } from './status-rust.js';
 /**
  * Compatibility handle for {@link ActivityTracker.snapshot} output.
  *
@@ -45,6 +46,9 @@ const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme
 function shorten(value, limit) {
     if (limit <= 0)
         return '';
+    const rust = shortenRust(value, limit);
+    if (rust !== undefined)
+        return rust;
     let totalWidth = 0;
     const segments = [];
     for (const { segment } of graphemeSegmenter.segment(value)) {
@@ -80,6 +84,11 @@ function shorten(value, limit) {
  * @returns the fragment, safe and single-line.
  */
 function sanitizeFragment(value) {
+    if (value.length >= 512) {
+        const rust = sanitizeFragmentRust(value);
+        if (rust !== undefined)
+            return rust;
+    }
     return value
         .replace(/\u001B\][^\u0007]*(?:\u0007|\u001B\\)/gu, '')
         .replace(/\u001B\[[0-?]*[ -/]*[@-~]/gu, '')
@@ -96,43 +105,58 @@ function sanitizeFragment(value) {
 export function detailFor(toolName, args, limit) {
     if (args === undefined)
         return '';
+    if (limit <= 0)
+        return '';
+    const shortenFragment = (value, limit) => {
+        if (value.length >= 512 && Number.isFinite(limit)) {
+            const rust = sanitizeFragmentShortenRust(value, limit);
+            if (rust !== undefined)
+                return rust;
+        }
+        const sanitized = sanitizeFragment(value);
+        return sanitized === '' ? '' : shorten(sanitized, limit);
+    };
     const pickString = (...keys) => {
         for (const key of keys) {
             const value = args[key];
             if (typeof value === 'string' && value.trim().length > 0)
-                return sanitizeFragment(value);
+                return value;
         }
         return '';
     };
+    const shortenPick = (...keys) => {
+        const value = pickString(...keys);
+        return value === '' ? '' : shortenFragment(value, limit);
+    };
     const normalized = toolName.toLowerCase();
     if (normalized === 'mcp' || normalized.startsWith('mcp__') || normalized.includes('__')) {
-        const action = pickString('action', 'tool', 'server', 'connect', 'describe');
+        const action = shortenPick('action', 'tool', 'server', 'connect', 'describe');
         if (action.length > 0)
-            return shorten(action, limit);
+            return action;
     }
-    const path = pickString('path', 'file', 'file_path', 'filepath', 'target');
+    const path = shortenPick('path', 'file', 'file_path', 'filepath', 'target');
     if (path.length > 0)
-        return shorten(path, limit);
-    const command = pickString('command', 'cmd', 'cmdline');
+        return path;
+    const command = shortenPick('command', 'cmd', 'cmdline');
     if (command.length > 0)
-        return shorten(command, limit);
-    const pattern = pickString('pattern', 'query', 'search');
+        return command;
+    const pattern = shortenPick('pattern', 'query', 'search');
     if (pattern.length > 0)
-        return shorten(pattern, limit);
-    const url = pickString('url');
+        return pattern;
+    const url = shortenPick('url');
     if (url.length > 0)
-        return shorten(url, limit);
+        return url;
     if (/^(?:subagent|agent|task)$/i.test(toolName)) {
-        const description = pickString('description');
+        const description = shortenPick('description');
         if (description.length > 0)
-            return shorten(description, limit);
-        const prompt = pickString('prompt');
+            return description;
+        const prompt = shortenPick('prompt');
         if (prompt.length > 0)
-            return shorten(prompt, limit);
+            return prompt;
     }
-    const named = pickString('name', 'server', 'tool', 'id', 'goal');
+    const named = shortenPick('name', 'server', 'tool', 'id', 'goal');
     if (named.length > 0)
-        return shorten(named, limit);
+        return named;
     return '';
 }
 /**
@@ -1856,6 +1880,11 @@ function graphemeWidth(grapheme) {
 }
 /** Cut before `max` columns, backing off to the last word or clause boundary. */
 function cutToWidth(text, max) {
+    if (text.length <= 2048) {
+        const rust = cutToWidthRust(text, max);
+        if (rust !== undefined)
+            return rust;
+    }
     let width = 0;
     let cut = text.length;
     for (const { segment, index } of graphemeSegmenter.segment(text)) {
@@ -1923,6 +1952,13 @@ const CJK_EN_PROSE_LEAK_RE = /(?<=\p{Script=Han})(?=(?:Let(?:'s|\s+me)\b|I(?:'ll
  * @returns the narration, or null when the buffer carries none.
  */
 export function extractNarration(buffer) {
+    if (!buffer.includes('⏵'))
+        return null;
+    if (buffer.length >= 8 && buffer.length <= 1024) {
+        const rust = extractNarrationRust(buffer);
+        if (rust !== undefined)
+            return rust.length === 0 ? null : rust;
+    }
     let pos = buffer.length;
     let markerIdx = -1;
     while (pos > 0) {
@@ -1975,6 +2011,11 @@ function fmtTokens(tokens) {
 }
 /** Coarse streaming token estimate (pi parity: CJK ×1.5, others ÷4). */
 function estimateTokens(text) {
+    if (text.length >= 32768) {
+        const rust = estimateTokensRust(text);
+        if (rust !== undefined)
+            return rust;
+    }
     const compact = text.replace(/\s/g, '');
     if (compact.length === 0)
         return 0;

@@ -25,7 +25,12 @@ fn trim_js(value: &str) -> &str {
     value.trim_matches(is_js_whitespace)
 }
 
-const TAGS: [&str; 4] = ["commit_analysis", "context", "function_analysis", "pr_analysis"];
+const TAGS: [(&str, &str); 4] = [
+    ("<commit_analysis>", "</commit_analysis>"),
+    ("<context>", "</context>"),
+    ("<function_analysis>", "</function_analysis>"),
+    ("<pr_analysis>", "</pr_analysis>"),
+];
 
 fn strip_prompt_xml_tags_inner(content: &str) -> String {
     if !content.contains('<') {
@@ -34,37 +39,52 @@ fn strip_prompt_xml_tags_inner(content: &str) -> String {
     let bytes = content.as_bytes();
     let mut out = String::with_capacity(content.len());
     let mut pos = 0usize;
+    let mut missing_close = [false; 4];
     while pos < bytes.len() {
         if bytes[pos] != b'<' {
-            let next = content[pos..].find('<').map(|index| pos + index).unwrap_or(bytes.len());
+            let next = memchr::memchr(b'<', &bytes[pos..])
+                .map(|index| pos + index)
+                .unwrap_or(bytes.len());
             out.push_str(&content[pos..next]);
             pos = next;
             continue;
         }
         let mut matched = None;
-        for tag in TAGS {
-            let open = format!("<{tag}>");
-            if bytes[pos..].starts_with(open.as_bytes()) {
-                matched = Some((tag, pos + open.len()));
-                break;
+        let mut candidate: Option<usize> = None;
+        if pos + 1 < bytes.len() {
+            match bytes[pos + 1] {
+                b'c' => {
+                    if bytes[pos..].starts_with(b"<commit_analysis>") {
+                        candidate = Some(0);
+                    } else if bytes[pos..].starts_with(b"<context>") {
+                        candidate = Some(1);
+                    }
+                }
+                b'f' if bytes[pos..].starts_with(b"<function_analysis>") => candidate = Some(2),
+                b'p' if bytes[pos..].starts_with(b"<pr_analysis>") => candidate = Some(3),
+                _ => {}
             }
         }
-        let Some((tag, after_open)) = matched else {
+        if let Some(index) = candidate {
+            let (open, close) = TAGS[index];
+            if !missing_close[index] {
+                    let after_open = pos + open.len();
+                    if let Some(relative) = content[after_open..].find(close) {
+                        matched = Some(after_open + relative + close.len());
+                    } else {
+                        missing_close[index] = true;
+                    }
+            }
+        }
+        let Some(mut end) = matched else {
             out.push('<');
             pos += 1;
             continue;
         };
-        let close = format!("</{tag}>");
-        if let Some(relative) = content[after_open..].find(&close) {
-            let mut end = after_open + relative + close.len();
-            if bytes.get(end) == Some(&b'\n') {
-                end += 1;
-            }
-            pos = end;
-        } else {
-            out.push('<');
-            pos += 1;
+        if bytes.get(end) == Some(&b'\n') {
+            end += 1;
         }
+        pos = end;
     }
     trim_js(&out).to_string()
 }
@@ -199,6 +219,223 @@ fn lines_json(runs: &[Run]) -> Value {
         }
     }
     Value::Array(lines.into_iter().map(Value::Array).collect())
+}
+
+
+fn unit_at(bytes: &[u8], index: usize) -> u16 {
+    let offset = index * 2;
+    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
+}
+
+const COLOR_ANSI16: u32 = 0x4000_0000;
+const COLOR_ANSI256: u32 = 0x8000_0000;
+const COLOR_RGB: u32 = 0xc000_0000;
+
+fn ansi16_code(code: u32) -> Option<u32> {
+    Some(match code {
+        30..=37 | 90..=97 => code,
+        _ => return None,
+    })
+}
+
+struct CodeSummary {
+    len: usize,
+    first: [u32; 5],
+    reset: bool,
+}
+
+fn parse_codes_units(bytes: &[u8], start: usize, end: usize) -> CodeSummary {
+    let mut summary = CodeSummary { len: 0, first: [0; 5], reset: false };
+    let mut part_start = start;
+    let mut index = start;
+    loop {
+        if index == end || unit_at(bytes, index) == 0x003b {
+            let mut digits = part_start;
+            while digits < index && unit_at(bytes, digits) == 0x0030 {
+                digits += 1;
+            }
+            let value = if digits == index {
+                0
+            } else {
+                let mut acc = 0u32;
+                while digits < index {
+                    let unit = unit_at(bytes, digits) as u32;
+                    acc = acc.saturating_mul(10).saturating_add(unit - 0x0030);
+                    digits += 1;
+                }
+                acc
+            };
+            if summary.len < 5 {
+                summary.first[summary.len] = value;
+            }
+            summary.len += 1;
+            if value == 0 || value == 39 {
+                summary.reset = true;
+            }
+            part_start = index + 1;
+        }
+        if index == end {
+            break;
+        }
+        index += 1;
+    }
+    summary
+}
+
+fn color_from_summary(codes: &CodeSummary, previous: u32) -> Result<u32, ()> {
+    if codes.reset {
+        return Ok(0);
+    }
+    if codes.len >= 5 && codes.first[0] == 38 && codes.first[1] == 2 {
+        let red = codes.first[2];
+        let green = codes.first[3];
+        let blue = codes.first[4];
+        if red > 255 || green > 255 || blue > 255 {
+            return Err(());
+        }
+        return Ok(COLOR_RGB | (red << 16) | (green << 8) | blue);
+    }
+    if codes.len >= 3 && codes.first[0] == 38 && codes.first[1] == 5 {
+        let value = codes.first[2];
+        if value > 255 {
+            return Err(());
+        }
+        return Ok(COLOR_ANSI256 | value);
+    }
+    if codes.len == 1 {
+        if let Some(code) = ansi16_code(codes.first[0]) {
+            return Ok(COLOR_ANSI16 | code);
+        }
+    }
+    Ok(previous)
+}
+
+fn find_sgr_units(bytes: &[u8], from: usize, count: usize) -> Option<(usize, usize, usize, usize)> {
+    let mut index = from;
+    while index + 2 < count {
+        if unit_at(bytes, index) != 0x001b {
+            index += 1;
+            continue;
+        }
+        if unit_at(bytes, index + 1) != 0x005b {
+            index += 1;
+            continue;
+        }
+        let mut end = index + 2;
+        while end < count {
+            let unit = unit_at(bytes, end);
+            if (0x0030..=0x0039).contains(&unit) || unit == 0x003b {
+                end += 1;
+            } else {
+                break;
+            }
+        }
+        if end > index + 2 && end < count && unit_at(bytes, end) == 0x006d {
+            return Some((index, end + 1, index + 2, end));
+        }
+        index += 1;
+    }
+    None
+}
+
+struct Span {
+    start: u32,
+    end: u32,
+    color: u32,
+}
+
+fn emit_chunk_lines(
+    spans: &mut Vec<Span>,
+    line_counts: &mut Vec<u32>,
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    color: u32,
+) {
+    let mut part = start;
+    while part < end {
+        let mut newline = None;
+        let mut cursor = part;
+        while cursor < end {
+            if unit_at(bytes, cursor) == 0x000a {
+                newline = Some(cursor);
+                break;
+            }
+            cursor += 1;
+        }
+        let stop = newline.unwrap_or(end);
+        if stop > part {
+            spans.push(Span { start: part as u32, end: stop as u32, color });
+            *line_counts.last_mut().unwrap() += 1;
+        }
+        let Some(at) = newline else { break };
+        line_counts.push(0);
+        part = at + 1;
+    }
+}
+
+fn parse_ansi_units(bytes: &[u8], split_lines: bool) -> Result<Vec<u8>, ()> {
+    if bytes.len() % 2 != 0 {
+        return Err(());
+    }
+    let count = bytes.len() / 2;
+    let mut spans: Vec<Span> = Vec::new();
+    let mut line_counts: Vec<u32> = vec![0];
+    let mut color = 0u32;
+    let mut pos = 0usize;
+    while pos < count {
+        let found = find_sgr_units(bytes, pos, count);
+        let chunk_end = found.map_or(count, |(start, _, _, _)| start);
+        if chunk_end > pos {
+            if split_lines {
+                emit_chunk_lines(&mut spans, &mut line_counts, bytes, pos, chunk_end, color);
+            } else {
+                spans.push(Span { start: pos as u32, end: chunk_end as u32, color });
+            }
+        }
+        let Some((_, next, codes_start, codes_end)) = found else { break };
+        let codes = parse_codes_units(bytes, codes_start, codes_end);
+        color = color_from_summary(&codes, color)?;
+        pos = next;
+    }
+    let mut out = Vec::with_capacity(if split_lines {
+        8 + line_counts.len() * 4 + spans.len() * 12
+    } else {
+        4 + spans.len() * 12
+    });
+    if split_lines {
+        out.extend_from_slice(&(line_counts.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(spans.len() as u32).to_le_bytes());
+        for value in line_counts {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+    } else {
+        out.extend_from_slice(&(spans.len() as u32).to_le_bytes());
+    }
+    for span in spans {
+        out.extend_from_slice(&span.start.to_le_bytes());
+        out.extend_from_slice(&span.end.to_le_bytes());
+        out.extend_from_slice(&span.color.to_le_bytes());
+    }
+    Ok(out)
+}
+
+#[no_mangle]
+pub extern "C" fn parse_ansi_runs_spans_utf16(ptr: *const u8, units: usize) -> i32 {
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, units * 2) };
+    match parse_ansi_units(bytes, false) {
+        Ok(out) => finish_bytes(out),
+        Err(()) => -1,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn parse_ansi_lines_spans_utf16(ptr: *const u8, units: usize) -> i32 {
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, units * 2) };
+    match parse_ansi_units(bytes, true) {
+        Ok(out) => finish_bytes(out),
+        Err(()) => -1,
+    }
 }
 
 fn finish_bytes(bytes: Vec<u8>) -> i32 {

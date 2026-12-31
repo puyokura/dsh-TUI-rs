@@ -8,19 +8,13 @@ import { modeDisplayName, type SessionModeSpec } from '../../sessionModes.js'
 import { PERMISSION_PRESET_CUSTOM, permissionPresetRuntime } from './permissions.js'
 import type { PermissionModeRoster } from './mode-roster.js'
 import type { ChannelState } from './types.js'
+import { foldModeEvents } from './mode-event-folds.js'
 
 /** Last durable permission preset identity (`permission/preset`), if any.
  *  Registered by the harness permission preset service, never manufactured
  *  by the TUI. */
 export function foldPermissionPreset(events: readonly SessionEvent[]): string | undefined {
-  let preset: string | undefined
-  for (const event of events) {
-    if ((event as { type: string }).type === 'permission/preset') {
-      const value = (event.data as unknown as { preset?: string }).preset
-      if (typeof value === 'string') preset = value
-    }
-  }
-  return preset
+  return foldModeEvents(events).permissionPreset
 }
 
 /** Effective sandbox of a mode target: its explicit atom, else the folded
@@ -32,12 +26,7 @@ export function effectiveSandboxForMode(
   events: readonly SessionEvent[],
 ): SessionModeSpec['sandbox'] | undefined {
   if (spec.sandbox !== undefined) return spec.sandbox
-  let folded: unknown
-  for (const event of events) {
-    if ((event as { type: string }).type === 'sandbox/mode') {
-      folded = (event.data as unknown as { mode?: unknown }).mode
-    }
-  }
+  const folded = foldModeEvents(events).rawSandbox
   if (folded === 'read-only' || folded === 'workspace-write' || folded === 'danger-full-access') return folded
   try {
     const sandbox = ctx.get('sandboxPolicy') as { defaultMode?: unknown } | undefined
@@ -58,12 +47,7 @@ export function effectiveApprovalForMode(
   session: Agent['session'],
 ): SessionModeSpec['approval'] | undefined {
   if (spec.approval !== undefined) return spec.approval
-  let folded: unknown
-  for (const event of snapshotLiveSessionEvents(session)) {
-    if ((event as { type: string }).type === 'approval/policy') {
-      folded = (event.data as unknown as { policy?: unknown }).policy
-    }
-  }
+  const folded = foldModeEvents(snapshotLiveSessionEvents(session)).rawApproval
   if (folded === 'ask' || folded === 'never') return folded
   try {
     const approval = ctx.get('approval') as

@@ -9,12 +9,14 @@ import { backgroundOutputPath } from './lanes.js'
 import type { createTaskTools } from './tasks.js'
 import type { ClaudeTranslatorOptions, ClaudeUserRows, OpenAttempt, RegisteredInput } from './types.js'
 
+type Mutable<T> = { -readonly [K in keyof T]: T[K] }
+
 export function createMessageTranslator(context: {
   readonly options: ClaudeTranslatorOptions
-  readonly userRows: ClaudeUserRows
-  readonly seq: number
-  readonly turn: number
-  readonly step: number
+  userRows: ClaudeUserRows
+  seq: number
+  turn: number
+  step: number
   currentMode: string | undefined
   toolResults: number
   summaryExpected: boolean
@@ -32,19 +34,18 @@ export function createMessageTranslator(context: {
   delegation(callId: string, input: unknown): AgentEvent
 }) {
   const { options, inputs, openCalls, deniedReasons, outputFiles, tasks, now, nextSeq, debug, ensureAttempt, settleAttempt, confirmInput, delegation } = context
-  const translateAssistant = (message: Rec): AgentEvent[] => {
-    const body = rec(message.message)
+  const translateAssistantBody = (body: Rec | undefined, aborted: unknown, errorValue: unknown, events: AgentEvent[] = []): AgentEvent[] => {
     const id = str(body?.id)
-    if (body === undefined || id === undefined) return []
-    const out: AgentEvent[] = []
-    const open = ensureAttempt(out, id, str(body.model), usageOf(body.usage))
+    if (body === undefined || id === undefined) return events
+    const out = events
+    const open = ensureAttempt(out, id, str(body.model), undefined)
     if (open === undefined) {
       debug(`claude: late block of settled message ${id} ignored`)
       return out
     }
     open.usage ??= usageOf(body.usage)
-    if (message.aborted === true) open.aborted = true
-    const error = str(message.error)
+    if (aborted === true) open.aborted = true
+    const error = str(errorValue)
     if (error !== undefined) out.push({ type: 'notice', level: 'error', text: claudeText('claude-assistant-error', { error }) })
     for (const raw of arr(body.content)) {
       const block = rec(raw)
@@ -70,7 +71,7 @@ export function createMessageTranslator(context: {
           // reports the outcome.
           if (claudeToolRole(name) === 'plan') break
           const presentation = presentClaudeToolCall(name, input, options.cwd)
-          out.push({
+          const callEvent: Mutable<AgentEventOf<'tool.call'>> = {
             type: 'tool.call',
             seq: nextSeq(),
             anchor: callId,
@@ -80,8 +81,9 @@ export function createMessageTranslator(context: {
             name,
             argsJson: JSON.stringify(input ?? {}),
             time: now(),
-            ...(presentation === undefined ? {} : { presentation }),
-          })
+          }
+          if (presentation !== undefined) callEvent.presentation = presentation
+          out.push(callEvent)
           if (claudeToolRole(name) === 'subagent') out.push(delegation(callId, input))
           // The session's own SendMessage is a relay from the parent (no
           // sender id).
@@ -102,6 +104,9 @@ export function createMessageTranslator(context: {
     return out
   }
 
+  const translateAssistant = (message: Rec): AgentEvent[] =>
+    translateAssistantBody(rec(message.message), message.aborted, message.error)
+
   /** What a settled plan-mode tool means for the transcript and the mode. */
   const planOutcome = (name: string, isError: boolean): AgentEvent[] => {
     if (name === 'EnterPlanMode') {
@@ -112,21 +117,28 @@ export function createMessageTranslator(context: {
     return [{ type: 'notice', level: 'info', text: claudeText(isError ? 'claude-plan-kept' : 'claude-plan-approved') }]
   }
 
-  const translateUser = (message: Rec): AgentEvent[] => {
-    const body = rec(message.message)
+  const translateUserWith = (
+    body: Rec | undefined,
+    uuid: string | undefined,
+    isReplay: boolean,
+    isSynthetic: boolean,
+    toolUseResult: unknown,
+    originSource: unknown,
+    events: AgentEvent[] = [],
+  ): AgentEvent[] => {
     const content = body?.content
-    const out: AgentEvent[] = []
-    const uuid = str(message.uuid)
+    const out = events
     // Our own message echoed back (`--replay-user-messages` fallback).
-    if (message.isReplay === true && uuid !== undefined && inputs.has(uuid)) {
+    if (isReplay && uuid !== undefined && inputs.has(uuid)) {
       if (context.userRows === 'replay') confirmInput(out, uuid)
       return out
     }
-    const results = arr(content).flatMap(raw => {
+    let results: Rec[] | undefined
+    for (const raw of arr(content)) {
       const block = rec(raw)
-      return block?.type === 'tool_result' ? [block] : []
-    })
-    if (results.length > 0) {
+      if (block?.type === 'tool_result') (results ??= []).push(block)
+    }
+    if (results !== undefined) {
       // The open attempt is not settled here: the CLI drains finished tool
       // results while the same API message is still streaming (parallel
       // calls), so a later block of that message — another tool_use, more
@@ -135,7 +147,7 @@ export function createMessageTranslator(context: {
       // close.
       // `tool_use_result` is message-level: it describes the one result of a
       // single-result message and nothing when several share the message.
-      const structured = results.length === 1 ? message.tool_use_result : undefined
+      const structured = results.length === 1 ? toolUseResult : undefined
       for (const block of results) {
         const callId = str(block.tool_use_id)
         if (callId === undefined) continue
@@ -159,7 +171,7 @@ export function createMessageTranslator(context: {
             ? questionRecordText(call.input, structured, rawText)
             : rawText
         const presentation = call === undefined ? undefined : presentClaudeToolResult(call.name, call.input, { isError, text, structured }, options.cwd)
-        out.push({
+        const resultEvent: Mutable<AgentEventOf<'tool.result'>> = {
           type: 'tool.result',
           seq: nextSeq(),
           turn: context.turn,
@@ -169,10 +181,11 @@ export function createMessageTranslator(context: {
           time: now(),
           content: typeof block.content === 'string' ? [{ type: 'text', text }] : arr(block.content) as ContentBlockView[],
           text: isError ? '' : text,
-          ...(isError ? { errorText: text } : {}),
-          ...(structured === undefined ? {} : { structured }),
-          ...(presentation === undefined ? {} : { presentation }),
-        })
+        }
+        if (isError) resultEvent.errorText = text
+        if (structured !== undefined) resultEvent.structured = structured
+        if (presentation !== undefined) resultEvent.presentation = presentation
+        out.push(resultEvent)
         // Settle the parent's SendMessage from its result: only an explicit
         // structured field or an error says more than 'unknown'.
         if (call?.name === 'SendMessage') {
@@ -197,12 +210,12 @@ export function createMessageTranslator(context: {
     if (text === undefined || text === '') return out
     // Abort echoes and local-command transcript records are not bubbles.
     if (text.startsWith(INTERRUPT_ECHO) || LOCAL_COMMAND_TAG.test(text) || COMMAND_TAG.test(text)) return out
-    if (message.isSynthetic === true && context.summaryExpected) {
+    if (isSynthetic && context.summaryExpected) {
       context.summaryExpected = false
       out.push({ type: 'user.message', id: uuid ?? `summary-${context.seq + 1}`, anchor: uuid ?? '', seq: nextSeq(), turn: context.turn, time: now(), source: 'compaction', text, blocks: [{ type: 'text', text }] })
       return out
     }
-    const origin = str(rec(message.origin)?.kind)
+    const origin = str(rec(originSource)?.kind)
     if (origin !== undefined && origin !== 'human') {
       // A system-originated prompt (task notification, peer, channel): not
       // a human bubble; the turn start already says what happened.
@@ -212,5 +225,18 @@ export function createMessageTranslator(context: {
     debug(`claude: unconfirmed user text not projected (${text.slice(0, 40)})`)
     return out
   }
-  return { translateAssistant, translateUser }
+  const translateUser = (message: Rec): AgentEvent[] =>
+    translateUserWith(
+      rec(message.message),
+      str(message.uuid),
+      message.isReplay === true,
+      message.isSynthetic === true,
+      message.tool_use_result,
+      message.origin,
+    )
+
+  const translateUserRecord = (body: unknown, uuid: string | undefined, structured: unknown, out: AgentEvent[] = []): AgentEvent[] =>
+    translateUserWith(rec(body), uuid, false, false, structured, undefined, out)
+
+  return { translateAssistant, translateAssistantBody, translateUser, translateUserRecord }
 }

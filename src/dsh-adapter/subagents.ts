@@ -1,13 +1,29 @@
 import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
+import { Buffer } from 'node:buffer'
 import { addUsageToCostBuckets, cloneCostBuckets, emptyCostBuckets, isDeepSeekOfficialProvider, isPeakHour, priceForModel } from '../deepseekPricing.js'
 import { toolResultPayload } from './compat/messages.js'
 import { preview, toolFailureText } from './channel/transcript.js'
+import { tailSplitLinesRust, tailSplitLinesUtf16Rust } from '../utils/tail-lines-rust.js'
 import type { CostTokenBuckets, SubagentCostEntry, SubagentState, SubagentStatus, SubagentOutputLine, SubagentOutputKind, SubagentToolCall, SubagentTokenUsage } from '../adapter/ports/channel-view.js'
 export type { SubagentState, SubagentStatus, SubagentOutputLine, SubagentOutputKind, SubagentToolCall, SubagentTokenUsage, SubagentCostEntry } from '../adapter/ports/channel-view.js'
 
 
 const MAX_OUTPUT_EVENTS = 160
 const MAX_OUTPUT_LINES = 160
+
+function tailSplitMode(text: string): 'utf8' | 'utf16' | undefined {
+  if (text.length < 200_000) return undefined
+  const sample = text.slice(0, 1024)
+  let at = -1
+  let newlines = 0
+  while ((at = sample.indexOf('\n', at + 1)) !== -1) {
+    newlines += 1
+    if (newlines >= 16) {
+      return Buffer.byteLength(text, 'utf8') > text.length ? 'utf16' : 'utf8'
+    }
+  }
+  return undefined
+}
 /** Settled runs kept per child. A continuable child can open runs forever, so
  *  the history is bounded; the banner only needs recent runs to reach its
  *  two-failure floor. */
@@ -43,12 +59,16 @@ export class SubagentActivityStore {
   private sessionToAgent = new Map<unknown, string>()
   private listeners = new Set<() => void>()
   private streams = new Map<string, AssistantOutputStream>()
+  private cleanTailLines = new WeakSet<SubagentOutputLine>()
   /** 会话级 durable usage 费用桶，key = `${provider}\u0000${model}`。 */
   private costByModel = new Map<string, SubagentCostEntry>()
   /** 非官方 provider / 未收录模型的用量副本（只展示 token，不计金额）。 */
   private costUnpriced = emptyCostBuckets()
   /** 每个 agent 已消费的最大 durable 事件 seq（同一事件重投不重复计费）。 */
   private costSeq = new Map<string, number>()
+  /** Tool id → position in `state.toolCalls`, per agent. Rebuilt lazily and
+   *  dropped whenever the array is cleared, so updates do not scan it. */
+  private toolIndexes = new Map<string, Map<string, number>>()
   /** 描述的来源。spawn 首帧的描述来自一条**无身份**的 FIFO 队列（并发派发
    *  时可能是别的 child 的），只有 childId-keyed 的权威 label
    *  （`subagent/catalog`、子会话 `subagent/descriptor`）能定案：`bound`
@@ -61,17 +81,30 @@ export class SubagentActivityStore {
    *  队列（没人建行时不能无界增长）。 */
   private earlyLabels = new Map<string, string>()
 
-  private commitLine(agentId: string, kind: SubagentOutputKind, text: string): void {
-    const state = this.states.get(agentId)
-    if (!state) return
-    this.pushLine(state, { kind, text, at: Date.now(), settled: true })
+  private toolIndex(agentId: string, state: SubagentState): Map<string, number> {
+    let index = this.toolIndexes.get(agentId)
+    if (index === undefined) {
+      index = new Map()
+      for (let at = 0; at < state.toolCalls.length; at += 1) {
+        const id = state.toolCalls[at]!.id
+        if (id !== undefined && !index.has(id)) index.set(id, at)
+      }
+      this.toolIndexes.set(agentId, index)
+    }
+    return index
   }
 
   private pushLine(state: SubagentState, line: SubagentOutputLine): void {
+    const lastIndex = state.outputEvents.length - 1
+    if (lastIndex >= 0 && lastIndex < state.output.length) {
+      state.output[lastIndex] = state.outputEvents[lastIndex]!.text
+    }
     state.outputEvents.push(line)
     if (state.outputEvents.length > MAX_OUTPUT_EVENTS) state.outputEvents.splice(0, state.outputEvents.length - MAX_OUTPUT_EVENTS)
-    state.output = state.outputEvents.map(entry => entry.text)
+    state.output.push(line.text)
     if (state.output.length > MAX_OUTPUT_LINES) state.output.splice(0, state.output.length - MAX_OUTPUT_LINES)
+    if (line.text.includes('\n')) this.cleanTailLines.delete(line)
+    else this.cleanTailLines.add(line)
   }
 
   onSpawned(agentId: string, provider = 'subagent', model?: string, info: Partial<SubagentState> & { descriptionFromQueue?: boolean } = {}): void {
@@ -110,6 +143,7 @@ export class SubagentActivityStore {
         ...(info.parentAgentId === undefined ? {} : { parentAgentId: info.parentAgentId }),
       })
       this.descriptionSource.set(agentId, source)
+      this.toolIndexes.delete(agentId)
       this.notify()
       return
     }
@@ -135,6 +169,7 @@ export class SubagentActivityStore {
       existing.output = []
       existing.outputEvents = []
       existing.toolCalls = []
+      this.toolIndexes.delete(agentId)
       existing.tokens = undefined
       existing.description = settled ?? existing.description
       if (settled !== undefined) this.descriptionSource.set(agentId, source)
@@ -261,25 +296,82 @@ export class SubagentActivityStore {
   appendOutput(agentId: string, text: string, kind: SubagentOutputKind = 'text'): void {
     const state = this.states.get(agentId)
     if (!state || !text) return
-    const last = state.outputEvents[state.outputEvents.length - 1]
+    const lastIndex = state.outputEvents.length - 1
+    const last = state.outputEvents[lastIndex]
     if (last === undefined || last.settled || last.kind !== kind) {
-      if (last !== undefined && !last.settled) last.settled = true
+      if (last !== undefined && !last.settled) state.outputEvents[lastIndex] = { ...last, settled: true }
       this.pushLine(state, { kind, text, at: Date.now(), settled: false })
       this.notify()
       return
     }
-    last.text += text
-    const parts = last.text.split('\n')
-    if (parts.length > 1) {
-      last.text = parts[0]!
-      last.settled = true
-      for (const middle of parts.slice(1, -1)) {
-        this.pushLine(state, { kind, text: middle, at: Date.now(), settled: true })
-      }
-      const tail = parts[parts.length - 1] ?? ''
-      if (tail) this.pushLine(state, { kind, text: tail, at: Date.now(), settled: false })
+    if (!text.includes('\n') && this.cleanTailLines.has(last)) {
+      const next: SubagentOutputLine = { kind: last.kind, text: last.text + text, at: last.at, settled: last.settled }
+      this.cleanTailLines.add(next)
+      state.outputEvents[lastIndex] = next
+      state.output[lastIndex] = next.text
+      this.notify()
+      return
+    }
+    const combined = last.text + text
+    const firstNewline = combined.indexOf('\n')
+    this.cleanTailLines.delete(last)
+    if (firstNewline === -1) {
+      const next = { ...last, text: combined }
+      this.cleanTailLines.add(next)
+      state.outputEvents[lastIndex] = next
+      state.output[lastIndex] = combined
     } else {
-      state.output = state.outputEvents.map(entry => entry.text)
+      const endsBreak = combined.charCodeAt(combined.length - 1) === 0x0a
+      const lastNewline = combined.lastIndexOf('\n')
+      const ranges: { start: number; end: number; settled: boolean }[] = []
+      if (!endsBreak) ranges.push({ start: lastNewline + 1, end: combined.length, settled: false })
+      let end = endsBreak ? combined.length - 1 : lastNewline
+      let fast = false
+      while (ranges.length < MAX_OUTPUT_EVENTS) {
+        const prev = combined.lastIndexOf('\n', end - 1)
+        if (prev === -1) break
+        ranges.push({ start: prev + 1, end, settled: true })
+        if (ranges.length >= MAX_OUTPUT_EVENTS) { fast = true; break }
+        if (prev === firstNewline) break
+        end = prev
+      }
+      if (fast) {
+        // The new lines alone exceed the window: only the last MAX_OUTPUT_EVENTS
+        // of them survive, so build that tail directly instead of pushing (and
+        // splicing) every dropped line.
+        const kept: SubagentOutputLine[] = new Array(MAX_OUTPUT_EVENTS)
+        for (let index = 0; index < MAX_OUTPUT_EVENTS; index += 1) {
+          const range = ranges[MAX_OUTPUT_EVENTS - 1 - index]!
+          const raw = combined.slice(range.start, range.end)
+          const line: SubagentOutputLine = {
+            kind,
+            text: raw === '' ? '' : (' ' + raw).slice(1),
+            at: Date.now(),
+            settled: range.settled,
+          }
+          kept[index] = line
+          this.cleanTailLines.add(line)
+        }
+        state.outputEvents = kept
+        state.output = kept.map(line => line.text)
+        this.notify()
+        return
+      }
+      const head = { ...last, text: combined.slice(0, firstNewline), settled: true }
+      this.cleanTailLines.add(head)
+      state.outputEvents[lastIndex] = head
+      state.output[lastIndex] = head.text
+      let start = firstNewline + 1
+      while (start <= combined.length) {
+        const newline = combined.indexOf('\n', start)
+        if (newline === -1) {
+          const tail = combined.slice(start)
+          if (tail) this.pushLine(state, { kind, text: tail, at: Date.now(), settled: false })
+          break
+        }
+        this.pushLine(state, { kind, text: combined.slice(start, newline), at: Date.now(), settled: true })
+        start = newline + 1
+      }
     }
     this.notify()
   }
@@ -287,9 +379,10 @@ export class SubagentActivityStore {
   /** Mark the streaming tail line complete (run settlement). */
   flushOutput(agentId: string): void {
     const state = this.states.get(agentId)
-    const last = state?.outputEvents[state.outputEvents.length - 1]
+    if (state === undefined) return
+    const last = state.outputEvents[state.outputEvents.length - 1]
     if (last !== undefined && !last.settled) {
-      last.settled = true
+      state.outputEvents[state.outputEvents.length - 1] = { ...last, settled: true }
       this.notify()
     }
   }
@@ -317,7 +410,7 @@ export class SubagentActivityStore {
       stream.attempt = {
         id: frame.attemptId,
         ...(frame.type === 'start' ? { turn: frame.turn, step: frame.step } : {}),
-        before: state.outputEvents.map(line => ({ ...line })),
+        before: [...state.outputEvents],
       }
     }
     if (frame.type === 'start' || stream.attempt?.id !== frame.attemptId) return
@@ -356,7 +449,25 @@ export class SubagentActivityStore {
       const value = block as { type?: unknown; text?: unknown }
       if ((value.type !== 'text' && value.type !== 'reasoning') || typeof value.text !== 'string' || value.text === '') continue
       const kind = value.type === 'text' ? 'text' : 'thinking'
-      for (const line of value.text.split('\n').slice(-MAX_OUTPUT_EVENTS)) this.commitLine(agentId, kind, line)
+      const splitMode = tailSplitMode(value.text)
+      const lines = splitMode === 'utf16'
+        ? tailSplitLinesUtf16Rust(value.text, MAX_OUTPUT_EVENTS)
+        : splitMode === 'utf8'
+          ? tailSplitLinesRust(value.text, MAX_OUTPUT_EVENTS)
+          : undefined
+      const state = this.states.get(agentId)
+      if (state === undefined) continue
+      const incoming: SubagentOutputLine[] = []
+      for (const line of lines ?? value.text.split('\n').slice(-MAX_OUTPUT_EVENTS)) {
+        incoming.push({ kind, text: line, at: Date.now(), settled: true })
+      }
+      if (incoming.length > 0) {
+        state.outputEvents.push(...incoming)
+        if (state.outputEvents.length > MAX_OUTPUT_EVENTS) {
+          state.outputEvents.splice(0, state.outputEvents.length - MAX_OUTPUT_EVENTS)
+        }
+        state.output = state.outputEvents.map(entry => entry.text)
+      }
     }
     this.notify()
   }
@@ -398,16 +509,24 @@ export class SubagentActivityStore {
       case 'tool/result': {
         const callId = data?.message?.source?.callId
         const state = this.states.get(agentId)
-        const tool = callId !== undefined ? state?.toolCalls.find(entry => entry.id === callId) : undefined
-        if (tool) {
+        const found = callId !== undefined && state !== undefined
+          ? this.toolIndex(agentId, state).get(callId)
+          : undefined
+        const index = found !== undefined && found < state!.toolCalls.length && state!.toolCalls[found]?.id === callId ? found : -1
+        if (state !== undefined && index !== -1) {
+          const tool = state.toolCalls[index]!
           const payload = toolResultPayload(data.message)
-          tool.status = data.error !== undefined || payload.isError ? 'failed' : 'completed'
-          tool.endedAt = Date.now()
-          if (data.error !== undefined) tool.error = toolFailureText(data.error, this.previewOf(payload.content) ?? '')
-          else if (payload.isError) tool.error = this.previewOf(payload.content)
-          else {
-            tool.resultPreview = this.previewOf(payload.content)
+          const next: SubagentToolCall = {
+            ...tool,
+            status: data.error !== undefined || payload.isError ? 'failed' : 'completed',
+            endedAt: Date.now(),
           }
+          if (data.error !== undefined) next.error = toolFailureText(data.error, this.previewOf(payload.content) ?? '')
+          else if (payload.isError) next.error = this.previewOf(payload.content)
+          else {
+            next.resultPreview = this.previewOf(payload.content)
+          }
+          state.toolCalls[index] = next
           this.notify()
         }
         break
@@ -447,9 +566,17 @@ export class SubagentActivityStore {
   recordTool(agentId: string, input: Partial<SubagentToolCall> & { name?: string }): void {
     const state = this.states.get(agentId)
     if (!state || !input.name) return
-    const current = input.id ? state.toolCalls.find(tool => tool.id === input.id) : undefined
-    if (current) Object.assign(current, input)
-    else state.toolCalls.push({ name: input.name, status: input.status ?? 'completed', startedAt: input.startedAt ?? Date.now(), ...input })
+    const found = input.id ? this.toolIndex(agentId, state).get(input.id) : undefined
+    const current = found !== undefined && found < state.toolCalls.length && state.toolCalls[found]?.id === input.id ? found : -1
+    if (current !== -1) state.toolCalls[current] = { ...state.toolCalls[current]!, ...input }
+    else {
+      const at = state.toolCalls.length
+      state.toolCalls.push({ name: input.name, status: input.status ?? 'completed', startedAt: input.startedAt ?? Date.now(), ...input })
+      if (input.id !== undefined) {
+        const index = this.toolIndex(agentId, state)
+        if (!index.has(input.id)) index.set(input.id, at)
+      }
+    }
     this.notify()
   }
 
@@ -585,11 +712,28 @@ export class SubagentActivityStore {
     this.costSeq.clear()
     this.descriptionSource.clear()
     this.earlyLabels.clear()
+    this.toolIndexes.clear()
     this.notify()
   }
 
-  snapshot(): SubagentState[] { return Array.from(this.states.values()).map(state => ({ ...state, output: [...state.output], outputEvents: [...state.outputEvents], toolCalls: state.toolCalls.map(tool => ({ ...tool })), tokens: state.tokens ? { ...state.tokens } : undefined, settledRuns: state.settledRuns?.map(run => ({ ...run })) })) }
-  get(agentId: string): SubagentState | undefined { return this.snapshot().find(state => state.agentId === agentId) }
+  snapshot(): SubagentState[] {
+    return Array.from(this.states.values()).map(cloneSubagentState)
+  }
+  get(agentId: string): SubagentState | undefined {
+    const state = this.states.get(agentId)
+    return state === undefined ? undefined : cloneSubagentState(state)
+  }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener) }
   private notify(): void { for (const listener of this.listeners) listener() }
+}
+
+function cloneSubagentState(state: SubagentState): SubagentState {
+  return {
+    ...state,
+    output: [...state.output],
+    outputEvents: [...state.outputEvents],
+    toolCalls: [...state.toolCalls],
+    tokens: state.tokens ? { ...state.tokens } : undefined,
+    settledRuns: state.settledRuns === undefined ? undefined : [...state.settledRuns],
+  }
 }

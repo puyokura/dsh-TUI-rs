@@ -6,6 +6,7 @@ import {
   MENTION_MAX_FILE_CHARS,
   MENTION_MAX_TOTAL_CHARS,
   mentionImageMediaType,
+  mentionRangeBody,
   tryResolveMention,
 } from './mentions.js'
 import { basename } from './paths.js'
@@ -46,7 +47,7 @@ export async function expandComposerMentions(
   const references: ExpansionReference[] = fs === undefined
     ? []
     : mentions.map(mention => ({ kind: 'mention', start: mention.start, mention }))
-  if (stagedImages !== undefined) {
+  if (stagedImages !== undefined && stagedImages.size > 0) {
     const seen = new Set<string>()
     for (const match of text.matchAll(COMPOSER_IMAGE_TOKEN)) {
       const token = match[0]
@@ -179,14 +180,9 @@ export async function expandComposerMentions(
           // to the whole file with an in-band note — never a silent
           // empty attach. Line ranges never apply to literal-fallback
           // hits (those files really are named `…#L…`, no suffix typed).
-          const lines = content.split('\n')
-          if (mention.startLine > lines.length) {
-            header = `<attached-file path="${shownPath}" lines="${mention.startLine}-${mention.endLine}" note="requested lines beyond EOF (file has ${lines.length} line${lines.length === 1 ? '' : 's'}); whole file attached">`
-          } else {
-            const endLine = Math.min(mention.endLine ?? mention.startLine, lines.length)
-            header = `<attached-file path="${shownPath}" lines="${mention.startLine}${endLine === mention.startLine ? '' : `-${endLine}`}">`
-            body = lines.slice(mention.startLine - 1, endLine).join('\n')
-          }
+          const range = mentionRangeBody(content, shownPath, mention.startLine, mention.endLine)
+          header = range.header
+          body = range.body
         }
         if (body.length > cap) {
           body = body.slice(0, cap)

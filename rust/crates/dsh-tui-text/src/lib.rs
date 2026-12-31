@@ -235,6 +235,23 @@ fn first_visible_width(grapheme: &str) -> u32 {
     0
 }
 
+/// Width of one already-segmented grapheme cluster. Callers that already
+/// hold a grapheme (for example inner clip loops) avoid re-running Unicode
+/// segmentation for every character.
+pub fn grapheme_width(grapheme: &str) -> u32 {
+    if grapheme.len() == 1 {
+        let byte = grapheme.as_bytes()[0];
+        if (0x20..0x7f).contains(&byte) {
+            return 1;
+        }
+    }
+    if grapheme_is_emoji(grapheme) {
+        emoji_width(grapheme)
+    } else {
+        first_visible_width(grapheme)
+    }
+}
+
 pub fn string_width_plain(text: &str) -> usize {
     if text.is_empty() {
         return 0;
@@ -244,12 +261,7 @@ pub fn string_width_plain(text: &str) -> usize {
     }
     let mut width = 0usize;
     for grapheme in text.graphemes(true) {
-        let grapheme_width = if grapheme_is_emoji(grapheme) {
-            emoji_width(grapheme)
-        } else {
-            first_visible_width(grapheme)
-        };
-        width += grapheme_width as usize;
+        width += grapheme_width(grapheme) as usize;
     }
     width
 }
@@ -290,6 +302,68 @@ pub fn is_segmentation_trigger(cp: u32) -> bool {
         || (0x1f1e6..=0x1f1ff).contains(&cp)
         || (0xfe00..=0xfe0f).contains(&cp)
         || cp == 0x200d
+}
+
+/// Width of a standalone scalar whose JS `stringWidth(character)` and Rust
+/// width agree without Intl.Segmenter. Multi-codepoint grapheme clusters
+/// still fall back to the JS segmentation path.
+pub fn safe_grapheme_width(grapheme: &str) -> Option<usize> {
+    let mut chars = grapheme.chars();
+    let ch = chars.next()?;
+    if chars.next().is_some() {
+        let mut rest = grapheme.chars();
+        let first = rest.next()?;
+        let first_cp = first as u32;
+        if is_keycap_base(first_cp) {
+            let mut has_keycap = false;
+            for next in rest.clone() {
+                let cp = next as u32;
+                if cp == 0x20e3 {
+                    has_keycap = true;
+                } else if !(0xfe00..=0xfe0f).contains(&cp) {
+                    return None;
+                }
+            }
+            if has_keycap {
+                return Some(grapheme_width(grapheme) as usize);
+            }
+        }
+        if has_emoji_presentation(first_cp) {
+            let mut allowed = true;
+            for next in rest.clone() {
+                let cp = next as u32;
+                let ok = cp == 0x200d
+                    || cp == 0x20e3
+                    || (0xfe00..=0xfe0f).contains(&cp)
+                    || (0x1f3fb..=0x1f3ff).contains(&cp)
+                    || (0xe0020..=0xe007f).contains(&cp)
+                    || is_regional_indicator(cp)
+                    || is_emoji_codepoint(cp);
+                if !ok {
+                    allowed = false;
+                    break;
+                }
+            }
+            if allowed {
+                return Some(grapheme_width(grapheme) as usize);
+            }
+        }
+        let safe_combining = |cp: u32| {
+            (0x0300..=0x036f).contains(&cp)
+                || (0x1ab0..=0x1aff).contains(&cp)
+                || (0x1dc0..=0x1dff).contains(&cp)
+                || (0x20d0..=0x20ff).contains(&cp)
+                || (0xfe00..=0xfe0f).contains(&cp)
+                || (0xfe20..=0xfe2f).contains(&cp)
+                || (0xe0100..=0xe01ef).contains(&cp)
+        };
+        return rest.all(|next| safe_combining(next as u32)).then(|| grapheme_width(grapheme) as usize);
+    }
+    let cp = ch as u32;
+    if matches!(cp, 0x3030 | 0x303d | 0x3297 | 0x3299 | 0x1f202 | 0x1f237) {
+        return None;
+    }
+    Some(grapheme_width(grapheme) as usize)
 }
 
 fn is_zero_width(code_point: u32) -> bool {

@@ -104,8 +104,16 @@ export function splitUnresolvedToolCalls(messages: readonly Message[], running: 
  */
 export function openStepToolCallIds(events: readonly SessionEvent[]): Set<string> {
   const open = new Set<string>()
-  for (const event of events) {
-    if (event.type === 'turn/start' || event.type === 'turn/end' || event.type === 'step/end') open.clear()
+  let start = 0
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]!
+    if (event.type === 'turn/start' || event.type === 'turn/end' || event.type === 'step/end') {
+      start = index + 1
+      break
+    }
+  }
+  for (let index = start; index < events.length; index += 1) {
+    const event = events[index]!
     if (event.type === 'assistant/message') {
       for (const block of event.data.message.content) if (block.type === 'tool-call') open.add(block.id)
     }

@@ -19,6 +19,8 @@ export type { SessionTreeData, TreeNode, TreeEntry, TreeEntryKind, SessionTreeMe
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { CompactionPreviews } from './compat/compaction-previews.js'
 import { isCompactionCheckpointSource, toolResultPayload } from './compat/messages.js'
+import { previewFlatCappedRust } from '../utils/preview-rust.js'
+import { previewFlatFast } from '../utils/preview-fast.js'
 
 /** Filter modes cycled in the tree screen (pi parity, minus labels). */
 export type TreeFilter = 'default' | 'no-tools' | 'user-only' | 'all'
@@ -108,11 +110,39 @@ export interface GutterInfo {
 
 /** Preview cap for one entry line (the screen truncates further to width). */
 const ENTRY_PREVIEW_LIMIT = 120
+/** Whitespace that a flat preview must collapse or trim. */
+const PREVIEW_NEEDS_FLAT = /^\s|\s$|\s\s|[^\S ]/u
 /** Tool arguments preview cap inside a tool entry line. */
 const TOOL_ARGS_PREVIEW_LIMIT = 60
 
+function hasNonAsciiSample(text: string): boolean {
+  const end = Math.min(text.length, 256)
+  for (let index = 0; index < end; index += 1) {
+    if (text.charCodeAt(index) > 0x7f) return true
+  }
+  return false
+}
+
 /** Whitespace-folded, capped one-line preview. */
 function preview(text: string, limit = ENTRY_PREVIEW_LIMIT): string {
+  if (text.length >= 8192) {
+    const fast = previewFlatFast(text, limit)
+    if (fast !== undefined) return fast
+  }
+  if (text.length >= 512) {
+    if (hasNonAsciiSample(text)) {
+      const rust = previewFlatCappedRust(text, limit)
+      if (rust !== undefined) return rust
+    } else if (/\s/.test(text)) {
+      const rust = previewFlatCappedRust(text, limit)
+      if (rust !== undefined) return rust
+    } else {
+      return text.length <= limit ? text : `${text.slice(0, limit)}…`
+    }
+  }
+  if (text.length <= 128 && !PREVIEW_NEEDS_FLAT.test(text)) {
+    return text.length <= limit ? text : `${text.slice(0, limit)}…`
+  }
   const flat = text.replace(/\s+/g, ' ').trim()
   return flat.length <= limit ? flat : `${flat.slice(0, limit)}…`
 }
@@ -122,13 +152,26 @@ type Block = { readonly type: string; readonly text?: string }
 
 /** All text blocks joined (assistant messages, compact summaries). */
 function textOf(content: readonly Block[] | undefined): string {
-  return (content ?? []).map(block => (block.type === 'text' ? (block.text ?? '') : '')).join('').trim()
+  if (content === undefined || content.length === 0) return ''
+  if (content.length === 1) {
+    const block = content[0]!
+    return block.type === 'text' ? (block.text ?? '').trim() : ''
+  }
+  let out = ''
+  for (const block of content) {
+    if (block.type === 'text') out += block.text ?? ''
+  }
+  return out.trim()
 }
 
 /** FIRST text block only — `@`-mention attachments ride as later blocks
  *  (channel.ts firstTextOf, issue #15). */
 function firstTextOf(content: readonly Block[] | undefined): string {
-  return (content ?? []).find(block => block.type === 'text')?.text?.trim() ?? ''
+  if (content === undefined) return ''
+  for (const block of content) {
+    if (block.type === 'text') return block.text?.trim() ?? ''
+  }
+  return ''
 }
 
 /**
@@ -149,42 +192,52 @@ function firstTextOf(content: readonly Block[] | undefined): string {
  * (Moved from channel.ts: the transcript replay and the tree extraction
  * share it.)
  */
-export function coalesceReplayEvents(events: readonly SessionEvent[]): SessionEvent[] {
-  type LegacyChunkData = { turn: number; step: number; chunk: { type: string; text?: string } }
-  const legacyChunkDataOf = (event: SessionEvent): LegacyChunkData | undefined => {
-    if ((event as { type: string }).type !== 'assistant/chunk') return undefined
-    const data = (event as unknown as { data: LegacyChunkData }).data
-    if (data.chunk?.type !== 'text-delta' && data.chunk?.type !== 'reasoning-delta') return undefined
-    return data
-  }
-  const out: SessionEvent[] = []
+type LegacyChunkData = { turn: number; step: number; chunk: { type: string; text?: string } }
+
+function legacyChunkDataOf(event: SessionEvent): LegacyChunkData | undefined {
+  if ((event as { type: string }).type !== 'assistant/chunk') return undefined
+  const data = (event as unknown as { data: LegacyChunkData }).data
+  if (data.chunk?.type !== 'text-delta' && data.chunk?.type !== 'reasoning-delta') return undefined
+  return data
+}
+
+function coalesceReplayEventsWithChunks(events: readonly SessionEvent[]): { events: readonly SessionEvent[]; hadChunks: boolean } {
+  let out: SessionEvent[] | undefined
+  let hadChunks = false
   let run: { event: SessionEvent; data: LegacyChunkData; parts: string[] } | null = null
   const flush = (): void => {
     if (run === null) return
-    out.push({
+    out!.push({
       ...run.event,
       data: { ...run.data, chunk: { ...run.data.chunk, text: run.parts.join('') } },
     } as unknown as SessionEvent)
     run = null
   }
-  for (const event of events) {
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index]!
     const data = legacyChunkDataOf(event)
     if (data !== undefined) {
+      hadChunks = true
       if (run !== null && run.data.chunk.type === data.chunk.type) {
         // oxlint-disable-next-line typescript/no-unnecessary-condition -- durable replay data may lack text
         run.parts.push(data.chunk.text ?? '')
         continue
       }
       flush()
+      if (out === undefined) out = events.slice(0, index)
       // oxlint-disable-next-line typescript/no-unnecessary-condition -- durable replay data may lack text
       run = { event, data, parts: [data.chunk.text ?? ''] }
       continue
     }
     flush()
-    out.push(event)
+    if (out !== undefined) out.push(event)
   }
   flush()
-  return out
+  return { events: out ?? events, hadChunks }
+}
+
+export function coalesceReplayEvents(events: readonly SessionEvent[]): readonly SessionEvent[] {
+  return coalesceReplayEventsWithChunks(events).events
 }
 
 /**
@@ -374,6 +427,33 @@ export function turnUserText(events: readonly SessionEvent[], seq: number): stri
   return ''
 }
 
+interface ExtractFacts {
+  readonly lastSeq: number
+  title?: string
+  readonly turns: { start: number; end: number; entries: number; closed: boolean }[]
+  lastTurnEnd: number
+}
+
+type MutableTreeEntry = { -readonly [K in keyof TreeEntry]: TreeEntry[K] }
+
+function collectSessionFacts(events: readonly SessionEvent[], facts: ExtractFacts): void {
+  for (const event of events) {
+    if (event.type === 'session/title') {
+      const data = event.data as { title?: string }
+      if (typeof data.title === 'string' && data.title !== '') facts.title = data.title
+    } else if (event.type === 'turn/start') {
+      facts.turns.push({ start: event.seq, end: facts.lastSeq, entries: 0, closed: false })
+    } else if (event.type === 'turn/end') {
+      facts.lastTurnEnd = event.seq
+      const open = facts.turns[facts.turns.length - 1]
+      if (open !== undefined && !open.closed) {
+        open.end = event.seq
+        open.closed = true
+      }
+    }
+  }
+}
+
 /**
  * One session's displayable entries, in seq order. Mirrors renderEvent's
  * choices (channel.ts): human user messages only, compaction checkpoints as
@@ -383,6 +463,10 @@ export function turnUserText(events: readonly SessionEvent[], seq: number): stri
  * `session/end-seed`, activity frames…) never become entries.
  */
 export function extractEntries(sessionId: string, events: readonly SessionEvent[]): TreeEntry[] {
+  return extractEntriesWithFacts(sessionId, events)
+}
+
+function extractEntriesWithFacts(sessionId: string, events: readonly SessionEvent[], facts?: ExtractFacts): TreeEntry[] {
   const entries: TreeEntry[] = []
   // First-turn marking applies only when the log still starts at seq 0 — the
   // complete history, whose turn 0 can never rewind. A budget-truncated tail
@@ -391,28 +475,53 @@ export function extractEntries(sessionId: string, events: readonly SessionEvent[
   const markFirstTurn = events.find(event => event.type === 'turn/start')?.seq === 0
   let turnsSeen = 0
   let inFirstTurn = false
-  const push = (entry: Omit<TreeEntry, 'sessionId' | 'firstTurn'>): number => {
-    entries.push({ ...entry, sessionId, ...(inFirstTurn ? { firstTurn: true } : {}) })
+  const push = (
+    seq: number,
+    kind: TreeEntryKind,
+    text: string,
+    searchText: string,
+    time: number,
+    extra?: { readonly toolStatus?: 'running'; readonly label?: string },
+  ): number => {
+    const row: MutableTreeEntry = { sessionId, seq, kind, text, searchText, time }
+    if (extra?.toolStatus !== undefined) row.toolStatus = extra.toolStatus
+    if (extra?.label !== undefined) row.label = extra.label
+    if (inFirstTurn) row.firstTurn = true
+    entries.push(row as TreeEntry)
     return entries.length - 1
   }
+  /** Pieces needed only by pre-V3 `assistant/chunk` logs (none on V3 logs). */
+  const replay = coalesceReplayEventsWithChunks(events)
   /** Steps with a settled assistant/message (chunk-run tentatives drop). */
-  const seenSteps = new Set<string>()
+  const seenSteps = replay.hadChunks ? new Set<string>() : undefined
   /** stepKey → entry indices of chunk-synthesized assistant texts. One step
    *  can yield SEVERAL runs when a non-chunk event interleaves the deltas
    *  (coalescing flushes at the boundary) — track them all, or earlier runs
    *  survive as ghost duplicates of the settled message. */
-  const tentatives = new Map<string, number[]>()
+  const tentatives = replay.hadChunks ? new Map<string, number[]>() : undefined
   /** callId → entry index of an unsettled tool card. */
   const openTools = new Map<string, number>()
   /** Turns whose turn/end said aborted/interrupted. */
-  const abortedTurns = new Set<number>()
+  const abortedTurns = replay.hadChunks ? new Set<number>() : undefined
 
   const compactionPreviews = new CompactionPreviews()
-  for (const event of coalesceReplayEvents(events)) {
-    compactionPreviews.observe(event)
+  for (const event of replay.events) {
+    if ((event as { type: string }).type === 'compaction/summary' || (event as { type: string }).type === 'compaction/end') {
+      compactionPreviews.observe(event)
+    }
     if (event.type === 'turn/start') {
       turnsSeen += 1
       inFirstTurn = markFirstTurn && turnsSeen === 1
+      if (facts !== undefined) {
+        facts.turns.push({ start: event.seq, end: facts.lastSeq, entries: 0, closed: false })
+      }
+      continue
+    }
+    if (event.type === 'session/title') {
+      if (facts !== undefined) {
+        const data = event.data as { title?: string }
+        if (typeof data.title === 'string' && data.title !== '') facts.title = data.title
+      }
       continue
     }
     // Pre-V3 durable logs only: per-token chunk events predate the 0.1.5
@@ -424,15 +533,9 @@ export function extractEntries(sessionId: string, events: readonly SessionEvent[
         const text = data.chunk.text ?? ''
         if (text.trim()) {
           const key = `${data.turn}:${data.step}`
-          const index = push({
-            seq: event.seq,
-            kind: 'assistant',
-            text: preview(text),
-            searchText: `assistant ${text}`,
-            time: event.time,
-          })
-          const group = tentatives.get(key)
-          if (group === undefined) tentatives.set(key, [index])
+          const index = push(event.seq, 'assistant', preview(text), `assistant ${text}`, event.time)
+          const group = tentatives!.get(key)
+          if (group === undefined) tentatives!.set(key, [index])
           else group.push(index)
         }
       }
@@ -443,83 +546,59 @@ export function extractEntries(sessionId: string, events: readonly SessionEvent[
         const source = event.data.source
         if (isCompactionCheckpointSource(source)) {
           const summary = textOf(event.data.content as readonly Block[])
-          push({
-            seq: event.seq,
-            kind: 'compact',
-            text: preview(compactionPreviews.take(source) ?? (summary || '(compaction)')),
-            searchText: `compact ${summary}`,
-            time: event.time,
-          })
+          push(event.seq, 'compact', preview(compactionPreviews.take(source) ?? (summary || '(compaction)')), `compact ${summary}`, event.time)
           break
         }
         if (source.kind !== 'user') break
         const text = firstTextOf(event.data.content as readonly Block[])
         if (text) {
-          push({
-            seq: event.seq,
-            kind: 'user',
-            text: preview(text),
-            searchText: `user ${text}`,
-            time: event.time,
-          })
+          push(event.seq, 'user', preview(text), `user ${text}`, event.time)
         }
         break
       }
       case 'assistant/message': {
-        const { turn, step } = event.data
-        seenSteps.add(`${turn}:${step}`)
+        if (seenSteps !== undefined) {
+          const { turn, step } = event.data
+          seenSteps.add(`${turn}:${step}`)
+        }
         const text = textOf(event.data.message.content as readonly Block[])
         // pi hides assistant messages with only tool calls (no text).
         if (text) {
-          push({
-            seq: event.seq,
-            kind: 'assistant',
-            text: preview(text),
-            searchText: `assistant ${text}`,
-            time: event.time,
-          })
+          push(event.seq, 'assistant', preview(text), `assistant ${text}`, event.time)
         }
         break
       }
       case 'tool/call': {
         if (event.data.name === 'ask_user_question') break
         const args = preview(event.data.arguments, TOOL_ARGS_PREVIEW_LIMIT)
-        const index = push({
-          seq: event.seq,
-          kind: 'tool',
-          text: `[${event.data.name}] ${args}`,
-          searchText: `tool ${event.data.name} ${event.data.arguments}`,
-          time: event.time,
-          toolStatus: 'running',
-        })
+        const index = push(event.seq, 'tool', `[${event.data.name}] ${args}`, `tool ${event.data.name} ${event.data.arguments}`, event.time, { toolStatus: 'running' })
         openTools.set(event.data.callId, index)
         break
       }
       case 'tool/result': {
         const index = openTools.get(event.data.message.source.callId)
         if (index === undefined) break
-        const entry = entries[index]!
-        entries[index] = {
-          ...entry,
-          toolStatus: event.data.error !== undefined || toolResultPayload(event.data.message).isError ? 'error' : 'ok',
-        }
+        const entry = entries[index] as MutableTreeEntry
+        entry.toolStatus = event.data.error !== undefined || toolResultPayload(event.data.message).isError ? 'error' : 'ok'
         openTools.delete(event.data.message.source.callId)
         break
       }
       case 'turn/end': {
+        if (facts !== undefined) {
+          facts.lastTurnEnd = event.seq
+          const open = facts.turns[facts.turns.length - 1]
+          if (open !== undefined && !open.closed) {
+            open.end = event.seq
+            open.closed = true
+          }
+        }
         const reason = event.data.reason
         if (reason.kind === 'aborted' || reason.kind === 'interrupted') {
-          abortedTurns.add(event.data.turn)
-          push({ seq: event.seq, kind: 'interrupt', text: 'interrupted', searchText: 'interrupt interrupted', time: event.time })
+          abortedTurns?.add(event.data.turn)
+          push(event.seq, 'interrupt', 'interrupted', 'interrupt interrupted', event.time)
         } else if (reason.kind !== 'completed') {
           const detail = reason.kind === 'error' ? reason.error.message : ''
-          push({
-            seq: event.seq,
-            kind: 'notice',
-            text: preview(`turn ${reason.kind}${detail ? ` · ${detail}` : ''}`),
-            searchText: `notice turn ${reason.kind} ${detail}`,
-            time: event.time,
-          })
+          push(event.seq, 'notice', preview(`turn ${reason.kind}${detail ? ` · ${detail}` : ''}`), `notice turn ${reason.kind} ${detail}`, event.time)
         }
         // The turn CLOSES here — including turn 0. Entries logged BETWEEN
         // turns (a compact checkpoint) are not turn-0 entries: their rewind
@@ -535,32 +614,22 @@ export function extractEntries(sessionId: string, events: readonly SessionEvent[
 
   // Chunk-synthesized assistant entries lose to a settled assistant/message
   // for the same step; survivors of an aborted turn get the marker.
+  if (tentatives === undefined || tentatives.size === 0) return entries
   const drop = new Set<number>()
   for (const [key, indices] of tentatives) {
-    if (seenSteps.has(key)) {
+    if (seenSteps!.has(key)) {
       for (const index of indices) drop.add(index)
       continue
     }
     const turn = Number(key.slice(0, key.indexOf(':')))
-    if (abortedTurns.has(turn)) {
+    if (abortedTurns!.has(turn)) {
       for (const index of indices) {
-        entries[index] = { ...entries[index]!, label: 'aborted' }
+        const entry = entries[index] as MutableTreeEntry
+        entry.label = 'aborted'
       }
     }
   }
   return drop.size === 0 ? entries : entries.filter((_, index) => !drop.has(index))
-}
-
-/** A session's title event, if it ever got one (manual /rename or auto). */
-function titleOf(events: readonly SessionEvent[]): string | undefined {
-  let title: string | undefined
-  for (const event of events) {
-    if (event.type === 'session/title') {
-      const data = event.data as { title?: string }
-      if (typeof data.title === 'string' && data.title !== '') title = data.title
-    }
-  }
-  return title
 }
 
 /**
@@ -658,8 +727,18 @@ export function buildSessionTree(
   const metas = new Map<string, SessionTreeMeta>()
   const rewindFacts = new Map<string, SessionRewindFacts>()
   for (const session of sessions) {
+    const lastSeq = session.events.length > 0 ? session.events[session.events.length - 1]!.seq : -1
+    const facts: ExtractFacts = { lastSeq, turns: [], lastTurnEnd: -1 }
+    let extracted: TreeEntry[]
+    if (session.unreadable === true) {
+      collectSessionFacts(session.events, facts)
+      extracted = []
+    } else {
+      extracted = extractEntriesWithFacts(session.id, session.events, facts)
+    }
+    const { title, turns: mutableTurns, lastTurnEnd } = facts
     metas.set(session.id, {
-      title: titleOf(session.events),
+      title,
       createdAt: session.createdAt,
       live: session.live,
       unreadable: session.unreadable === true,
@@ -669,28 +748,13 @@ export function buildSessionTree(
     const trimFrom = parentId !== undefined && byId.has(parentId) && session.seedLength !== undefined
       ? Math.min(session.seedLength, coverOf(parentId) + 1)
       : 0
-    const own = session.unreadable === true ? [] : extractEntries(session.id, session.events).filter(entry => entry.seq >= trimFrom)
+    const own = trimFrom > 0 ? extracted.filter(entry => entry.seq >= trimFrom) : extracted
     // Rewind UX facts: own turn ranges (drop-turn confirm warning) and the
     // branch-adopt target. A coverage/budget head cut can open the loaded
     // events MID-turn — a turn/end then has no matching start; that turn
     // gets no range and droppedTurnInfo stays silent for its entries rather
     // than blaming the wrong span. Open turns end at the loaded tail.
     {
-      const mutableTurns: { start: number; end: number; entries: number; closed: boolean }[] = []
-      const lastSeq = session.events.length > 0 ? session.events[session.events.length - 1]!.seq : -1
-      let lastTurnEnd = -1
-      for (const event of session.events) {
-        if (event.type === 'turn/start') {
-          mutableTurns.push({ start: event.seq, end: lastSeq, entries: 0, closed: false })
-        } else if (event.type === 'turn/end') {
-          lastTurnEnd = event.seq
-          const open = mutableTurns[mutableTurns.length - 1]
-          if (open !== undefined && !open.closed) {
-            open.end = event.seq
-            open.closed = true
-          }
-        }
-      }
       // Both lists are seq-ordered: two-pointer the own entries into turns.
       let turnIndex = 0
       for (const entry of own) {
@@ -867,7 +931,15 @@ export function flattenTree(roots: readonly TreeNode[], activeLeafId: string | n
       containsActive.set(node, has)
     }
   }
-  const activeFirst = (nodes: readonly TreeNode[]): TreeNode[] => {
+  const activeFirst = (nodes: readonly TreeNode[]): readonly TreeNode[] => {
+    if (nodes.length <= 1) return nodes
+    let anyActive = false
+    let allActive = true
+    for (const node of nodes) {
+      if (containsActive.get(node) === true) anyActive = true
+      else allActive = false
+    }
+    if (!anyActive || allActive) return nodes
     const prioritized: TreeNode[] = []
     const rest: TreeNode[] = []
     for (const node of nodes) {
@@ -943,71 +1015,72 @@ export function flattenTree(roots: readonly TreeNode[], activeLeafId: string | n
  * ancestor, so hidden intermediates don't drift the indent). The active leaf
  * always survives filtering (pi keeps the current position visible).
  */
+const EMPTY_TOKENS: readonly string[] = []
+
 export function filterTree(
   flat: readonly FlatNode[],
   activeLeafId: string | null,
   filter: TreeFilter,
   query: string,
 ): FlatNode[] {
-  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean)
-  const visible = flat.filter(flatNode => {
-    const { node } = flatNode
-    if (node.id === activeLeafId) return true
-    if (node.entry === null) {
+  const tokens = query === '' ? EMPTY_TOKENS : query.toLowerCase().split(/\s+/).filter(Boolean)
+  const visibleById = new Map<string, FlatNode>()
+  const hiddenAncestor = new Map<string, string | null>()
+  const visibleChildren = new Map<string | null, string[]>()
+  visibleChildren.set(null, [])
+  for (const flatNode of flat) {
+    const node = flatNode.node
+    let visible = false
+    if (node.id === activeLeafId) {
+      visible = true
+    } else if (node.entry === null) {
       // Placeholders: structure-only rows. `all` shows them; any search
       // query hides them (no text to match) so they don't become stray
       // roots; other modes drop them unless a visible descendant re-hangs.
-      return filter === 'all' && tokens.length === 0
+      visible = filter === 'all' && tokens.length === 0
+    } else {
+      switch (filter) {
+        case 'user-only':
+          visible = node.entry.kind === 'user'
+          break
+        case 'no-tools':
+          visible = node.entry.kind !== 'tool' && node.entry.kind !== 'notice'
+          break
+        case 'all':
+          visible = true
+          break
+        default:
+          visible = node.entry.kind !== 'notice'
+          break
+      }
+      if (visible && tokens.length > 0) {
+        const haystack = node.entry.searchText.toLowerCase()
+        for (const token of tokens) {
+          if (!haystack.includes(token)) {
+            visible = false
+            break
+          }
+        }
+      }
     }
-    switch (filter) {
-      case 'user-only':
-        if (node.entry.kind !== 'user') return false
-        break
-      case 'no-tools':
-        if (node.entry.kind === 'tool' || node.entry.kind === 'notice') return false
-        break
-      case 'all':
-        break
-      default:
-        if (node.entry.kind === 'notice') return false
-        break
+    const id = node.id
+    const parentId = flatNode.parentId
+    if (!visible) {
+      hiddenAncestor.set(id, parentId === null ? null : visibleById.has(parentId) ? parentId : hiddenAncestor.get(parentId) ?? null)
+      continue
     }
-    if (tokens.length > 0) {
-      const haystack = node.entry.searchText.toLowerCase()
-      return tokens.every(token => haystack.includes(token))
-    }
-    return true
-  })
-
-  if (visible.length === 0) return visible
-
-  // Re-hang visible nodes under their nearest visible ancestor.
-  const visibleIds = new Set(visible.map(flatNode => flatNode.node.id))
-  const byNodeId = new Map(flat.map(flatNode => [flatNode.node.id, flatNode]))
-  const visibleParent = new Map<string, string | null>()
-  const visibleChildren = new Map<string | null, string[]>()
-  visibleChildren.set(null, [])
-  const nearestVisible = (id: string): string | null => {
-    let current = byNodeId.get(id)?.parentId ?? null
-    while (current !== null) {
-      if (visibleIds.has(current)) return current
-      current = byNodeId.get(current)?.parentId ?? null
-    }
-    return null
-  }
-  for (const flatNode of visible) {
-    const ancestor = nearestVisible(flatNode.node.id)
-    visibleParent.set(flatNode.node.id, ancestor)
+    const ancestor = parentId === null ? null : visibleById.has(parentId) ? parentId : hiddenAncestor.get(parentId) ?? null
+    visibleById.set(id, flatNode)
     const siblings = visibleChildren.get(ancestor)
-    if (siblings === undefined) visibleChildren.set(ancestor, [flatNode.node.id])
-    else siblings.push(flatNode.node.id)
+    if (siblings === undefined) visibleChildren.set(ancestor, [id])
+    else siblings.push(id)
   }
+  if (visibleById.size === 0) return []
 
   // Recompute indent/connectors/gutters over the visible tree, same rules as
   // flattenTree (roots = children of the virtual null parent).
   const visibleRoots = visibleChildren.get(null)!
   const multipleRoots = visibleRoots.length > 1
-  const visibleById = new Map(visible.map(flatNode => [flatNode.node.id, flatNode]))
   type StackItem = [string, number, boolean, boolean, boolean, readonly GutterInfo[], boolean]
   const stack: StackItem[] = []
   for (let i = visibleRoots.length - 1; i >= 0; i--) {
@@ -1056,9 +1129,15 @@ export function nearestVisibleIndex(
   targetId: string | null,
 ): number {
   if (visible.length === 0) return 0
+  if (targetId === null) return visible.length - 1
+  // The active cursor is normally visible: scan before building both maps for
+  // the filtered-out ancestor walk.
+  for (let index = 0; index < visible.length; index += 1) {
+    if (visible[index]!.node.id === targetId) return index
+  }
   const visibleIndexById = new Map(visible.map((flatNode, index) => [flatNode.node.id, index]))
   const fullById = new Map(full.map(flatNode => [flatNode.node.id, flatNode]))
-  let current = targetId
+  let current: string | null = targetId
   while (current !== null) {
     const index = visibleIndexById.get(current)
     if (index !== undefined) return index

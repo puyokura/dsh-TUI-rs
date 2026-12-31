@@ -3,7 +3,7 @@ import { marked, type Token, type Tokens } from 'marked'
 import { Box, Text, useTheme } from '../ui.js'
 import type { TextDecoration } from '../ink/styles.js'
 import { getTheme } from '../theme.js'
-import { appendBlockText, configureMarked, formatToken, stripPromptXMLTags } from '../terminal-utils/markdown.js'
+import { appendBlockPart, configureMarked, formatToken, stripPromptXMLTags } from '../terminal-utils/markdown.js'
 import { getCliHighlightPromise, type CliHighlight } from '../terminal-utils/cliHighlight.js'
 import { isMermaidLang } from '../terminal-utils/mermaid.js'
 import { isMathBlockToken, isMathToken } from '../terminal-utils/math.js'
@@ -167,11 +167,14 @@ function renderTokensToNodes(
   inlineMathImages: boolean,
 ): React.ReactNode[] {
   const nodes: React.ReactNode[] = []
-  let ansiText = ''
+  let ansiParts: string[] = []
+  let ansiLength = 0
+  let ansiEndsNewline = true
   let textParts: string[] = []
   let afterOwnNode = false
 
   const flushAnsiText = (): void => {
+    const ansiText = ansiParts.join('')
     if (!ansiText && textParts.length === 0) return
     if (textParts.length === 0) {
       nodes.push(<Text key={nodes.length} dimColor={dimColor} decoration={HANG_DECORATION}>{ansiText.trim()}</Text>)
@@ -193,7 +196,9 @@ function renderTokensToNodes(
         </Box>,
       )
     }
-    ansiText = ''
+    ansiParts = []
+    ansiLength = 0
+    ansiEndsNewline = true
     textParts = []
   }
 
@@ -240,14 +245,18 @@ function renderTokensToNodes(
         <CodeBlockFrame key={nodes.length} token={token as Tokens.Code} highlight={highlight} dimColor={dimColor} />,
       )
     } else {
-      // appendBlockText inserts the row break after the (newline-free) hr
-      // divider when the next block does not open its own line.
-      ansiText = appendBlockText(ansiText, formatToken(token, 0, null, null, highlight))
+      // Insert the row break after the (newline-free) hr divider when the next
+      // block does not open its own line.
+      const block = formatToken(token, 0, null, null, highlight)
+      ansiLength += appendBlockPart(ansiParts, block)
+      if (block !== '') ansiEndsNewline = block.charCodeAt(block.length - 1) === 10
       // A top-level token boundary keeps inline formatting and code fences
       // intact while letting the painter cull finished offscreen text blocks.
-      if (ansiText.length >= TEXT_BLOCK_BUDGET && ansiText.endsWith('\n')) {
-        textParts.push(ansiText)
-        ansiText = ''
+      if (ansiLength >= TEXT_BLOCK_BUDGET && ansiEndsNewline) {
+        textParts.push(ansiParts.join(''))
+        ansiParts = []
+        ansiLength = 0
+        ansiEndsNewline = true
       }
     }
   }

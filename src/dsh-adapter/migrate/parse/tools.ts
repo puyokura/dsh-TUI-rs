@@ -36,12 +36,16 @@ export function newStep(model?: string): ImportStep {
 export function clampToolText(text: string): string {
   // Cheap pre-check: UTF-8 needs at most 3 bytes per UTF-16 unit.
   if (text.length * 3 <= TOOL_RESULT_MAX_BYTES) return text
-  const bytes = Buffer.from(text, 'utf8')
-  if (bytes.length <= TOOL_RESULT_MAX_BYTES) return text
+  const total = Buffer.byteLength(text, 'utf8')
+  if (total <= TOOL_RESULT_MAX_BYTES) return text
+  // Every code unit takes at least one UTF-8 byte, so the cut is inside the
+  // first `TOOL_RESULT_MAX_BYTES` code units; encode only that prefix.
+  const prefix = text.slice(0, TOOL_RESULT_MAX_BYTES)
+  const bytes = Buffer.from(prefix, 'utf8')
   let end = TOOL_RESULT_MAX_BYTES
   // Back off continuation bytes (10xxxxxx) so the cut never splits a character.
-  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1
-  return `${bytes.subarray(0, end).toString('utf8')}…[truncated ${bytes.length - end} bytes]`
+  while (end > 0 && end < bytes.length && (bytes[end]! & 0xc0) === 0x80) end -= 1
+  return `${bytes.subarray(0, end).toString('utf8')}…[truncated ${total - end} bytes]`
 }
 
 /**

@@ -140,11 +140,34 @@ export function patchTargets(rawArgs: string): readonly PatchTarget[] | undefine
   const drafts: TargetDraft[] = []
   let current: TargetDraft | undefined
   let sawHunk = false
-  for (const rawLine of input.split('\n')) {
-    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+  let at = 0
+  for (;;) {
+    const newline = input.indexOf('\n', at)
+    const rawEnd = newline === -1 ? input.length : newline
+    const end = rawEnd > at && input.charCodeAt(rawEnd - 1) === 13 ? rawEnd - 1 : rawEnd
+    const update = current?.kind === 'update'
+    if (update && sawHunk) {
+      if (at >= end || input.charCodeAt(at) !== 42) {
+        if (newline === -1) break
+        at = newline + 1
+        continue
+      }
+    } else if (!update && at < end) {
+      const first = input.charCodeAt(at)
+      const maybeHeader = first === 42 || first === 0x20 || (first >= 0x09 && first <= 0x0d)
+        || first === 0xa0 || first === 0x1680 || (first >= 0x2000 && first <= 0x200a)
+        || first === 0x2028 || first === 0x2029 || first === 0x202f || first === 0x205f
+        || first === 0x3000 || first === 0xfeff
+      if (!maybeHeader) {
+        if (newline === -1) break
+        at = newline + 1
+        continue
+      }
+    }
+    const line = input.slice(at, end)
     // Mirror dsh-fs-patch `parse.ts`: only non-update mode trims leading
     // whitespace; inside an update, a leading space opens a context line.
-    const header = current?.kind === 'update' ? line.trimEnd() : line.trim()
+    const header = update ? line.trimEnd() : line.trim()
     if (header === END_PATCH) break
     if (header.startsWith(ADD_PREFIX) || header.startsWith(UPDATE_PREFIX) || header.startsWith(DELETE_PREFIX)) {
       current = parseFileHeader(header)
@@ -154,17 +177,17 @@ export function patchTargets(rawArgs: string): readonly PatchTarget[] | undefine
       if (current === undefined) return undefined
       sawHunk = false
       drafts.push(current)
-      continue
-    }
-    if (current?.kind === 'update') {
-      if (!sawHunk && current.moveTo === undefined && header.startsWith(MOVE_PREFIX)) {
+    } else if (update) {
+      if (!sawHunk && current!.moveTo === undefined && header.startsWith(MOVE_PREFIX)) {
         const destination = header.slice(MOVE_PREFIX.length)
         if (destination.trim() === '' || displayPathOf(destination).trim() === '') return undefined
-        current.moveTo = destination
-        continue
+        current!.moveTo = destination
+      } else if (header !== '') {
+        sawHunk = true
       }
-      if (header !== '') sawHunk = true
     }
+    if (newline === -1) break
+    at = newline + 1
   }
   if (drafts.length === 0) return undefined
   const indexByLabel = new Map<string, number>()

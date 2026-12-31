@@ -68,12 +68,19 @@ const MAX_PENDING_CHARS = 64 * 1024
 function drainLines(stream: NodeJS.ReadableStream, sink: (line: string) => void): void {
   let pending = ''
   stream.on('data', (chunk: Buffer | string) => {
-    pending += chunk.toString()
-    let newline = pending.indexOf('\n')
+    const text = chunk.toString()
+    let start = 0
+    let newline = text.indexOf('\n')
     while (newline >= 0) {
-      sink(pending.slice(0, newline))
-      pending = pending.slice(newline + 1)
-      newline = pending.indexOf('\n')
+      const piece = text.slice(start, newline)
+      sink(pending === '' ? piece : pending + piece)
+      pending = ''
+      start = newline + 1
+      newline = text.indexOf('\n', start)
+    }
+    if (start < text.length) {
+      const tail = text.slice(start)
+      pending = pending === '' ? tail : pending + tail
     }
     if (pending.length > MAX_PENDING_CHARS) {
       sink(pending)

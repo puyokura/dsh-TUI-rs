@@ -11,6 +11,8 @@ export const str = (value: unknown): string | undefined => typeof value === 'str
 /** A finite number, else undefined. */
 export const num = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) ? value : undefined
 
-export const arr = (value: unknown): readonly unknown[] => Array.isArray(value) ? value : []
+const EMPTY: readonly unknown[] = Object.freeze([])
+
+export const arr = (value: unknown): readonly unknown[] => Array.isArray(value) ? value : EMPTY
 
 export const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error)

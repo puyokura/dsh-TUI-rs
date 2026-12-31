@@ -31,7 +31,7 @@
  *
  * @module @deepseek-harness-tui/dsh-tui/migrate/adapters/claude-code.parse
  */
-import { isRecord, parseJsonl, type JsonRecord } from '../parse/jsonl.js'
+import { isRecord, scanJsonl, type JsonRecord } from '../parse/jsonl.js'
 import { isInjectedText, stripSystemReminders, unwrapUserText } from '../parse/injection.js'
 import { emptyStats } from '../parse/role-turns.js'
 import { normalizeTitle } from '../parse/title.js'
@@ -140,10 +140,8 @@ function isToolResultLine(content: unknown): boolean {
  *   `<sessionId>.jsonl` is a conversation of its own).
  */
 export function parseClaudeTranscript(input: ClaudeTranscriptInput): MigrationSession | undefined {
-  const { records, badLines } = parseJsonl(input.raw)
-  const owner = records.find(record => typeof record.sessionId === 'string' && record.sessionId !== '')?.sessionId
-  if (owner !== undefined && owner !== input.fileStem) return undefined
-  const stats = { ...emptyStats(), badLines }
+  const stats = emptyStats()
+  let owner: string | undefined
   let turns: ImportTurn[] = []
   let current: ImportTurn | undefined
   /** message.id → its step, within the current turn. */
@@ -244,15 +242,17 @@ export function parseClaudeTranscript(input: ClaudeTranscriptInput): MigrationSe
     openTurn(text)
   }
 
-  for (const record of records) {
+  stats.badLines = scanJsonl(input.raw, record => {
+    if (owner === undefined && typeof record.sessionId === 'string' && record.sessionId !== '') owner = record.sessionId
+    if (owner !== undefined && owner !== input.fileStem) return
     const type = record.type
     if (type === 'custom-title' && typeof record.customTitle === 'string' && record.customTitle.trim() !== '') renamedTitle = record.customTitle
     else if (type === 'summary' && typeof record.summary === 'string' && record.summary.trim() !== '') legacyTitle = record.summary
     else if (type === 'ai-title' && typeof record.aiTitle === 'string' && record.aiTitle.trim() !== '') aiTitle ??= record.aiTitle
-    if (type !== 'user' && type !== 'assistant') continue
-    if (record.isSidechain === true) continue
+    if (type !== 'user' && type !== 'assistant') return
+    if (record.isSidechain === true) return
     const message = record.message
-    if (!isRecord(message)) continue
+    if (!isRecord(message)) return
     // Claude Code writes the authoritative cwd on every message line; the
     // dash-munged directory name cannot preserve `_`/`.`/`-`.
     if (typeof record.cwd === 'string' && record.cwd !== '') lineCwd = record.cwd
@@ -271,10 +271,11 @@ export function parseClaudeTranscript(input: ClaudeTranscriptInput): MigrationSe
       } else {
         acceptUserText(record, message.content)
       }
-      continue
+      return
     }
     appendAssistant(message)
-  }
+  })
+  if (owner !== undefined && owner !== input.fileStem) return undefined
   stats.filtered += pendingInputs.length
   // The transcript stopped right at a boundary: keep the checkpoint.
   if (pendingCompaction !== undefined) turns.push({ prompt: '', compaction: pendingCompaction, steps: [] })

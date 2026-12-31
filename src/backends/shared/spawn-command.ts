@@ -9,7 +9,7 @@ const NODE_EXECUTABLE_NAME = /^node(?:\.exe)?$/iu
 
 function isExistingFile(filePath: string): boolean {
   try {
-    return statSync(filePath).isFile()
+    return statSync(filePath, { throwIfNoEntry: false })?.isFile() === true
   } catch {
     return false
   }
@@ -25,7 +25,7 @@ export function resolveNpmShimNode(cmdPath: string, execPath = process.execPath)
   if (process.platform !== 'win32') return undefined
   try {
     const siblingNode = win32.join(win32.dirname(win32.normalize(cmdPath)), 'node.exe')
-    if (statSync(siblingNode).isFile()) return siblingNode
+    if (statSync(siblingNode, { throwIfNoEntry: false })?.isFile() === true) return siblingNode
   } catch {
     // No sibling node.exe; fall through to execPath check.
   }
@@ -42,8 +42,8 @@ export function resolveNpmShimNode(cmdPath: string, execPath = process.execPath)
 export function resolveNpmShimEntry(cmdPath: string): string | undefined {
   if (process.platform !== 'win32' || !/\.cmd$/iu.test(cmdPath)) return undefined
   try {
-    const stat = statSync(cmdPath)
-    if (!stat.isFile() || stat.size > MAX_SHIM_BYTES) return undefined
+    const stat = statSync(cmdPath, { throwIfNoEntry: false })
+    if (stat === undefined || !stat.isFile() || stat.size > MAX_SHIM_BYTES) return undefined
     const source = readFileSync(cmdPath, 'utf8')
     for (const match of source.matchAll(SHIM_SET_VAR)) {
       if (!STANDARD_NPM_SHIM_VARS.has(match[1]!.toLowerCase())) return undefined
@@ -54,7 +54,7 @@ export function resolveNpmShimEntry(cmdPath: string): string | undefined {
     const rel = rawTarget.replace(/^%(?:~dp0|dp0%)[\\/]?/iu, '')
     if (rel === '' || rel.includes('%')) return undefined
     const entry = win32.resolve(win32.dirname(win32.normalize(cmdPath)), rel)
-    return statSync(entry).isFile() ? entry : undefined
+    return statSync(entry, { throwIfNoEntry: false })?.isFile() === true ? entry : undefined
   } catch {
     return undefined
   }

@@ -53,6 +53,7 @@ const HR_DIVIDER = '\u2500\u2500\u2500'
 /** Tool-analysis tag blocks that carry no user-facing content; dropped before lexing. */
 const TOOL_ANALYSIS_TAG_BLOCKS =
   /<(commit_analysis|context|function_analysis|pr_analysis)>.*?<\/\1>\n?/gs
+const TOOL_ANALYSIS_OPEN_TAG = /<(?:commit_analysis|context|function_analysis|pr_analysis)>/u
 
 /**
  * Matches `owner/repo#NNN` style GitHub issue/PR references. Only the
@@ -73,13 +74,14 @@ const ISSUE_REFERENCE_PATTERN =
  * @returns The content with those blocks removed and whitespace trimmed.
  */
 export function stripPromptXMLTags(content: string): string {
-  const rust = stripPromptXmlTagsRust(content)
-  if (rust !== undefined) return rust
   // Every alternative in the pattern is anchored on a literal '<', so content
-  // without one cannot match. Skip the regex entirely in that case: the
-  // backreference defeats most of the engine's fast paths, and streaming
-  // re-runs this over the whole accumulated message on every frame.
+  // without one cannot match. Skip the UTF-8/WASM round trip and the regex:
+  // streaming re-runs this over the whole accumulated message on every frame.
   if (!content.includes('<')) return content.trim()
+  if (TOOL_ANALYSIS_OPEN_TAG.test(content)) {
+    const rust = stripPromptXmlTagsRust(content)
+    if (rust !== undefined) return rust
+  }
   return content.replace(TOOL_ANALYSIS_TAG_BLOCKS, '').trim()
 }
 
@@ -112,6 +114,28 @@ function paintInlineCode(text: string): string {
 }
 
 /**
+ * Hyperlink support cannot change during one synchronous render pass. Cache
+ * it across the token tree instead of probing the environment per text node;
+ * each top-level render still reads it fresh so tests that toggle env keep
+ * working.
+ */
+let activeHyperlinkSupport: boolean | undefined
+
+function renderHyperlinkSupport(): boolean {
+  return activeHyperlinkSupport ?? supportsHyperlinks()
+}
+
+function withRenderHyperlinkSupport<T>(render: () => T): T {
+  if (activeHyperlinkSupport !== undefined) return render()
+  activeHyperlinkSupport = supportsHyperlinks()
+  try {
+    return render()
+  } finally {
+    activeHyperlinkSupport = undefined
+  }
+}
+
+/**
  * Inline code that reads as a file path becomes a clickable target (the
  * OSC 8 wrap keeps the code's permission color via the identity style —
  * createHyperlink's default blue would otherwise override it). Terminals
@@ -124,8 +148,9 @@ function renderCodeSpan(token: Tokens.Codespan): string {
   // `[38;2;…m` parameter text on screen.
   const paint = (text: string): string => paintInlineCode(text)
   if (!looksLikeFilePath(token.text)) return paint(token.text)
-  if (!supportsHyperlinks()) return paint(token.text)
+  if (!renderHyperlinkSupport()) return paint(token.text)
   return createHyperlink(fileLinkUrl(token.text), token.text, {
+    supportsHyperlinks: true,
     style: paint,
   })
 }
@@ -138,12 +163,13 @@ function renderCodeSpan(token: Tokens.Codespan): string {
  * `dsh-file:` payload — worse than plain text).
  */
 function linkifyText(text: string): string {
-  const withFiles = supportsHyperlinks()
+  const supported = renderHyperlinkSupport()
+  const withFiles = supported
     ? linkifyFilePaths(text, (path, display) =>
-        createHyperlink(fileLinkUrl(path), display),
+        createHyperlink(fileLinkUrl(path), display, { supportsHyperlinks: true }),
       )
     : text
-  return linkifyIssueReferences(withFiles)
+  return linkifyIssueReferences(withFiles, supported)
 }
 
 /**
@@ -203,14 +229,16 @@ export function formatToken(
   parent: Token | null = null,
   highlight: CliHighlight | null = null,
 ): string {
-  return dispatch(token, {
-    highlight,
-    parent,
-    listDepth,
-    ordinal: orderedListNumber,
-    quoteDepth: 0,
-    hang: 0,
-  })
+  return withRenderHyperlinkSupport(() =>
+    dispatch(token, {
+      highlight,
+      parent,
+      listDepth,
+      ordinal: orderedListNumber,
+      quoteDepth: 0,
+      hang: 0,
+    }),
+  )
 }
 
 /**
@@ -223,22 +251,25 @@ export function applyMarkdown(
   content: string,
   highlight: CliHighlight | null = null,
 ): string {
-  configureMarked()
-  const rootState: RenderState = {
-    highlight,
-    parent: null,
-    listDepth: 0,
-    ordinal: null,
-    quoteDepth: 0,
-    hang: 0,
-  }
-  return marked
-    .lexer(stripPromptXMLTags(content))
-    .reduce((out: string, token: Token) => appendBlockText(out, dispatch(token, rootState)), '')
+  return withRenderHyperlinkSupport(() => {
+    configureMarked()
+    const rootState: RenderState = {
+      highlight,
+      parent: null,
+      listDepth: 0,
+      ordinal: null,
+      quoteDepth: 0,
+      hang: 0,
+    }
+    const parts: string[] = []
+    for (const token of marked.lexer(stripPromptXMLTags(content))) {
+      appendBlockPart(parts, dispatch(token, rootState))
+    }
     // trimEnd only: the input is already trimmed, so leading whitespace in
     // the output is renderer-intended (e.g. the code block's 2-space indent
     // on its first line). A full trim() would eat that first-line indent.
-    .trimEnd()
+    return parts.join('').trimEnd()
+  })
 }
 
 /**
@@ -452,10 +483,28 @@ function renderHr(): string {
  * first row.
  */
 export function appendBlockText(accumulated: string, block: string): string {
-  if (accumulated !== '' && !accumulated.endsWith(EOL) && block !== '' && !block.startsWith(EOL)) {
+  if (
+    accumulated.length > 0
+    && block.length > 0
+    && accumulated.charCodeAt(accumulated.length - 1) !== 10
+    && block.charCodeAt(0) !== 10
+  ) {
     return accumulated + EOL + block
   }
   return accumulated + block
+}
+
+/** Append one rendered block to a parts array and return the added length. */
+export function appendBlockPart(parts: string[], block: string): number {
+  if (block === '') return 0
+  const last = parts[parts.length - 1]
+  let added = 0
+  if (last !== undefined && last.charCodeAt(last.length - 1) !== 10 && block.charCodeAt(0) !== 10) {
+    parts.push(EOL)
+    added += 1
+  }
+  parts.push(block)
+  return added + block.length
 }
 
 function renderHeading(token: Tokens.Heading, state: RenderState): string {
@@ -493,10 +542,10 @@ function renderImage(token: Tokens.Image, state: RenderState): string {
     // href; show the alt (or the URL) as plain text, like nested labels.
     return alt || token.href
   }
-  if (!supportsHyperlinks()) {
+  if (!renderHyperlinkSupport()) {
     return alt ? `[img] ${alt} (${token.href})` : token.href
   }
-  return createHyperlink(token.href, alt ? `[img] ${alt}` : '[img]')
+  return createHyperlink(token.href, alt ? `[img] ${alt}` : '[img]', { supportsHyperlinks: true })
 }
 
 function renderLink(token: Tokens.Link, state: RenderState): string {
@@ -508,12 +557,13 @@ function renderLink(token: Tokens.Link, state: RenderState): string {
     .map(child => dispatch(child, withParent(fresh(state), token)))
     .join('')
   const plainLabel = stripAnsi(label)
+  const supported = renderHyperlinkSupport()
   // Meaningful display text (different from the URL) becomes a clickable
   // hyperlink; otherwise just show the URL.
   if (plainLabel && plainLabel !== token.href) {
-    return createHyperlink(token.href, label)
+    return createHyperlink(token.href, label, { supportsHyperlinks: supported })
   }
-  return createHyperlink(token.href)
+  return createHyperlink(token.href, undefined, { supportsHyperlinks: supported })
 }
 
 function renderList(token: Tokens.List, state: RenderState): string {
@@ -552,41 +602,43 @@ function renderListItem(token: Tokens.ListItem, state: RenderState): string {
   // list already carries its absolute indent (its items inherit
   // bodyHang), so its lines pass through untouched.
   const segments: Array<{ text: string; preindented: boolean }> = []
-  let raw = ''
+  const rawParts: string[] = []
+  const flushRaw = (): void => {
+    if (rawParts.length === 0) return
+    segments.push({ text: rawParts.join(''), preindented: false })
+    rawParts.length = 0
+  }
   for (const child of children) {
     const part = dispatch(child, childState)
     if (child.type === 'list') {
-      if (raw !== '') {
-        segments.push({ text: raw, preindented: false })
-        raw = ''
-      }
+      flushRaw()
       segments.push({ text: part, preindented: true })
     } else {
-      // appendBlockText: a text token does not end its own row, and the
-      // next child must start on a fresh line (a plain join would glue
-      // blocks together, a join(EOL) would double blank rows).
-      raw = appendBlockText(raw, part)
+      // A text token does not end its own row, and the next child must start
+      // on a fresh line (a plain join would glue blocks together, a
+      // join(EOL) would double blank rows).
+      appendBlockPart(rawParts, part)
     }
   }
-  if (raw !== '') segments.push({ text: raw, preindented: false })
+  flushRaw()
   const tinted = colorize(marker, getActiveTheme().permission, 'foreground')
   const bodyIndent = ' '.repeat(bodyHang)
-  let out = `${indent}${tinted} ${taskMark}`
+  const out: string[] = [`${indent}${tinted} ${taskMark}`]
   let firstLine = true
   for (const segment of segments) {
     const lines = segment.text.split(EOL)
     for (const line of lines) {
       if (firstLine) {
-        out += line
+        out.push(line)
         firstLine = false
         continue
       }
-      out += EOL + (line === '' || segment.preindented ? line : bodyIndent + line)
+      out.push(EOL, line === '' || segment.preindented ? line : bodyIndent + line)
     }
   }
-  if (out === '') return ''
-  if (!out.endsWith(EOL)) out += EOL
-  return out
+  const result = out.join('')
+  if (result === '') return ''
+  return result.endsWith(EOL) ? result : result + EOL
 }
 
 /**
@@ -681,8 +733,8 @@ function renderTableRow(
  * Replace `owner/repo#123` references with clickable GitHub links.
  * No-op when the terminal lacks OSC 8 hyperlink support.
  */
-function linkifyIssueReferences(text: string): string {
-  if (!supportsHyperlinks()) {
+function linkifyIssueReferences(text: string, supported: boolean): string {
+  if (!supported) {
     return text
   }
   return text.replace(
@@ -692,6 +744,7 @@ function linkifyIssueReferences(text: string): string {
       createHyperlink(
         `https://github.com/${repo}/issues/${issueNumber}`,
         `${repo}#${issueNumber}`,
+        { supportsHyperlinks: true },
       ),
   )
 }

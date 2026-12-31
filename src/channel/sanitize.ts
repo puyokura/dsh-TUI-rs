@@ -17,6 +17,14 @@
 
 import { stringWidth } from '../ink/stringWidth.js'
 import { getGraphemeSegmenter } from '../utils/intl.js'
+import {
+  capCellsRust,
+  cleanBlockLinesRust,
+  cleanCommandReportRust,
+  cleanRenderTextRust,
+  cleanRenderSummaryRust,
+  sanitizeHighlightedSnippetRust,
+} from './sanitize-rust.js'
 
 /**
  * Complete ANSI OSC and CSI control sequences. The OSC branch stops at BEL or
@@ -31,6 +39,10 @@ function stripAnsiSequences(value: string): string {
 
 /** Sanitize an already-string value for the render path. */
 export function cleanRenderText(value: string, maxCells: number): string {
+  if (value.length >= 64 && !Number.isNaN(maxCells)) {
+    const rust = cleanRenderTextRust(value, maxCells)
+    if (rust !== undefined) return rust
+  }
   // Remove complete ANSI control sequences before stripping control bytes.
   // Otherwise an SGR such as ESC[31m becomes the visible garbage "[31m".
   const withoutAnsi = stripAnsiSequences(value)
@@ -46,18 +58,49 @@ export function cleanRenderText(value: string, maxCells: number): string {
 }
 
 /**
+ * Clean one render-path string and report whether it was clipped, in one
+ * pass. Equivalent to comparing {@link cleanRenderText} at `maxCells` and
+ * at `Number.MAX_SAFE_INTEGER`, without cleaning and measuring twice.
+ */
+export function cleanRenderSummary(
+  value: string,
+  maxCells: number,
+): { readonly text: string; readonly truncated: boolean } {
+  if (value.length >= 64 && !Number.isNaN(maxCells)) {
+    const rust = cleanRenderSummaryRust(value, maxCells)
+    if (rust !== undefined) return { text: rust.text, truncated: rust.truncated }
+  }
+  const text = cleanRenderText(value, maxCells)
+  return { text, truncated: text !== cleanRenderText(value, Number.MAX_SAFE_INTEGER) }
+}
+
+/**
  * Sanitize untrusted plugin text destined for a MULTI-LINE block (a
  * `pushLocal` report): the same per-line strip as {@link cleanRenderText},
  * but newlines are structure here, not whitespace to fold. Blank rows are
  * dropped so one reported line stays one transcript row.
  */
 export function cleanBlockLines(value: string, maxCells: number): string[] {
+  if (value.length >= 512 && !Number.isNaN(maxCells)) {
+    const rust = cleanBlockLinesRust(value, maxCells)
+    if (rust !== undefined) return rust
+  }
   return value.split(/\r?\n/u).map(line => cleanRenderText(line, maxCells)).filter(line => line !== '')
 }
 
 /** Bounded, local-only registry output. Explicit command blocks keep the
  * existing cleanBlockLines contract; reports retain indentation and empty rows. */
+const COMMAND_REPORT_SAFE_SAMPLE = /^[\x00-\x7f\u00a1-\u00ac\u00ae-\u02ff\u1e00-\u1eff\u2010-\u2027\u2030-\u205e\u2190-\u21ff\u2500-\u257f\u2800-\u28ff\u3000-\u3029\u3031-\u303c\u303e\u3041-\u3096\u30a1-\u30fc\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3\uff01-\uff5e]*$/u
+
 export function cleanCommandReport(value: string): { lines: string[]; truncated: boolean } {
+  if (value.length >= 256) {
+    const sample = value.slice(0, 128)
+    const sampleNonAscii = /[^\x00-\x7f]/.test(sample)
+    if ((!sampleNonAscii && value.length >= 2048) || (sampleNonAscii && COMMAND_REPORT_SAFE_SAMPLE.test(sample))) {
+      const rust = cleanCommandReportRust(value)
+      if (rust !== undefined) return { lines: [...rust.lines], truncated: rust.truncated }
+    }
+  }
   const maxCodeUnits = 65_536
   const maxLines = 200
   const maxCells = 4000
@@ -105,6 +148,10 @@ export function cleanScalarText(value: unknown, maxCells: number): string {
  * collapsing their spaces would corrupt text they can still edit.
  */
 export function capCells(value: string, maxCells: number): string {
+  if (value.length >= 64 && !Number.isNaN(maxCells)) {
+    const rust = capCellsRust(value, maxCells)
+    if (rust !== undefined) return rust
+  }
   if (stringWidth(value) <= maxCells) return value
   let out = ''
   for (const ch of value) {
@@ -215,6 +262,10 @@ export function sanitizeHighlightedSnippet(
   raw: string,
   highlights: readonly { readonly start: number; readonly end: number }[],
 ): SanitizedSnippet {
+  if (raw.length >= 128 || (raw.length >= 96 && !/[^\x00-\x7f]/.test(raw))) {
+    const rust = sanitizeHighlightedSnippetRust(raw, highlights)
+    if (rust !== undefined) return rust
+  }
   const source = typeof raw === 'string' ? raw : ''
   const skipRanges: { readonly start: number; readonly end: number }[] = []
   for (const match of source.matchAll(SNIPPET_REMOVED_RE)) {

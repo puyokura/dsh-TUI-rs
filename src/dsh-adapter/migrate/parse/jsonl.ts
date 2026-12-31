@@ -13,4 +13,4 @@
 // The reader is shared with the Claude backend's transcript reader and lives
 // in the backend-neutral seam (`src/backends/shared/jsonl.ts`, D15) so a
 // backend never reads `src/utils/`; re-exported here for the migration sources.
-export { isRecord, parseJsonl, type JsonlRows, type JsonRecord } from '../../../backends/shared/jsonl.js'
+export { isRecord, parseJsonl, scanJsonl, type JsonlRows, type JsonRecord } from '../../../backends/shared/jsonl.js'

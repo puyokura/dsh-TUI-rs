@@ -66,23 +66,31 @@ export function locateClaudeTranscript(sessionId: string, configDir: string): st
   let found: { path: string; mtime: number } | undefined
   for (const dir of dirs) {
     const path = join(projects, dir, `${sessionId}.jsonl`)
+    let stat
     try {
-      const stat = statSync(path)
-      if (!stat.isFile()) continue
-      if (found === undefined || stat.mtimeMs > found.mtime) found = { path, mtime: stat.mtimeMs }
+      stat = statSync(path, { throwIfNoEntry: false })
     } catch {
       // Not in this project.
+      continue
     }
+    if (stat === undefined || !stat.isFile()) continue
+    if (found === undefined || stat.mtimeMs > found.mtime) found = { path, mtime: stat.mtimeMs }
   }
   return found?.path
 }
 
 /** Every entry of a transcript file (bounded; malformed lines skipped). */
 export function readTranscriptEntries(path: string, maxBytes = MAX_TRANSCRIPT_BYTES): { readonly entries: readonly JsonRecord[]; readonly badLines: number } {
+  const raw = readTranscriptBytes(path, maxBytes)
+  const parsed = parseJsonl(raw.toString('utf8'))
+  return { entries: parsed.records, badLines: parsed.badLines }
+}
+
+/** Raw transcript bytes after the size bound; callers choose Rust or TS parsing. */
+export function readTranscriptBytes(path: string, maxBytes = MAX_TRANSCRIPT_BYTES): Buffer {
   const size = statSync(path).size
   if (size > maxBytes) throw new Error(claudeText('claude-transcript-too-large', { mb: String(Math.round(maxBytes / (1024 * 1024))) }))
-  const { records, badLines } = parseJsonl(readFileSync(path, 'utf8'))
-  return { entries: records, badLines }
+  return readFileSync(path)
 }
 
 /** Whether an entry is a compaction boundary. */

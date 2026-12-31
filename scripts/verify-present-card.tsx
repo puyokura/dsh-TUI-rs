@@ -208,13 +208,24 @@ check('a single deliverable totals its size', single.includes('交付(1 个文�
     const sentinel = 'PRESENT-DESCRIPTION-BUDGET:'
     const sanitizerInputs: number[] = []
     const replace = Object.getOwnPropertyDescriptor(String.prototype, 'replace')!
+    const isWellFormed = Object.getOwnPropertyDescriptor(String.prototype, 'isWellFormed')!
+    const record = (value: unknown): void => {
+      if (typeof value === 'string' && value.startsWith(sentinel)) sanitizerInputs.push(value.length)
+    }
     // Observe the input to ANSI cleanup, not just its later on-screen slice:
     // clipping AFTER cleanRenderText would leave the quadratic work intact.
     Object.defineProperty(String.prototype, 'replace', {
       ...replace,
       value(this: unknown, ...args: unknown[]): string {
-        if (typeof this === 'string' && this.startsWith(sentinel)) sanitizerInputs.push(this.length)
+        record(this)
         return Reflect.apply(replace.value, this, args) as string
+      },
+    })
+    Object.defineProperty(String.prototype, 'isWellFormed', {
+      ...isWellFormed,
+      value(this: unknown, ...args: unknown[]): boolean {
+        record(this)
+        return Reflect.apply(isWellFormed.value, this, args) as boolean
       },
     })
     let shot: Awaited<ReturnType<typeof draw>>
@@ -226,6 +237,7 @@ check('a single deliverable totals its size', single.includes('交付(1 个文�
       })
     } finally {
       Object.defineProperty(String.prototype, 'replace', replace)
+      Object.defineProperty(String.prototype, 'isWellFormed', isWellFormed)
     }
     check(`${verbose ? 'expanded' : 'collapsed'}: the input is capped before sanitization`,
       sanitizerInputs.length > 0 && sanitizerInputs.every(length => length <= limit))

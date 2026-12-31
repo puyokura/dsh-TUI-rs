@@ -1,6 +1,14 @@
 /** Decode SDK content, usage and user-text sentinels. */
 import type { UsageDelta } from '../../../agent/events.js'
 import { arr, num, rec, str, type Rec } from '../narrow.js'
+import { narrationPrefixRust } from '../narration-rust.js'
+
+function isJsWhitespace(unit: number): boolean {
+  return unit === 0x09 || unit === 0x0a || unit === 0x0b || unit === 0x0c || unit === 0x0d
+    || unit === 0x20 || unit === 0xa0 || unit === 0x1680
+    || (unit >= 0x2000 && unit <= 0x200a) || unit === 0x2028 || unit === 0x2029
+    || unit === 0x202f || unit === 0x205f || unit === 0x3000 || unit === 0xfeff
+}
 
 /** User texts the CLI injects that are not human bubbles. */
 export const INTERRUPT_ECHO = '[Request interrupted by user'
@@ -24,14 +32,23 @@ export function usageOf(value: unknown): UsageDelta | undefined {
 /** Joined text of a tool_result `content` (string or block array). */
 export function toolResultText(content: unknown): string {
   if (typeof content === 'string') return content
-  return arr(content).map(block => {
-    const value = rec(block)
+  const blocks = arr(content)
+  if (blocks.length === 1) {
+    const value = rec(blocks[0])
     return value?.type === 'text' ? str(value.text) ?? '' : ''
-  }).join('')
+  }
+  let out = ''
+  for (const block of blocks) {
+    const value = rec(block)
+    if (value?.type === 'text') out += str(value.text) ?? ''
+  }
+  return out
 }
 
 /** The longest working-line narration kept (the ⏵ self-narration line). */
 const NARRATION_CHARS = 120
+const NARRATION_RUST_MIN_FIRST_LINE = 1024
+const NARRATION_RUST_PREFIX_UNITS = 4096
 
 /**
  * The leading ⏵ self-narration line of a streaming reply, when there is
@@ -44,8 +61,20 @@ export function narrationOf(text: string | undefined): string | undefined {
   if (text === undefined || text === '') return undefined
   const newline = text.indexOf('\n')
   if (newline === -1) return undefined
-  const first = text.slice(0, newline).trimStart()
-  if (!first.startsWith('⏵')) return undefined
+  let start = 0
+  while (start < newline && isJsWhitespace(text.charCodeAt(start))) start += 1
+  if (text.charCodeAt(start) !== 0x23f5) return undefined
+  if (newline >= NARRATION_RUST_MIN_FIRST_LINE) {
+    let prefixEnd = Math.min(newline, NARRATION_RUST_PREFIX_UNITS)
+    const fullLine = prefixEnd === newline
+    if (!fullLine && prefixEnd > 0) {
+      const last = text.charCodeAt(prefixEnd - 1)
+      if (last >= 0xd800 && last <= 0xdbff) prefixEnd -= 1
+    }
+    const rust = narrationPrefixRust(text.slice(0, prefixEnd), fullLine)
+    if (rust !== undefined) return rust === null ? undefined : rust
+  }
+  const first = text.slice(start, newline)
   const flat = first.replace(/[\u0000-\u001f\u007f]/gu, '')
   return flat.length <= NARRATION_CHARS ? flat : flat.slice(0, NARRATION_CHARS) + '…'
 }

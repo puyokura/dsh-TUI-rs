@@ -152,6 +152,8 @@ const compiledI18nPath = fileURLToPath(new URL('../lib/types/i18n.js', import.me
 // i18n.js 的字典展开平台文案的唯一真源（C-2），所以它也随镜像走。那个模块本身
 // 零运行期 import（`import type` 已被抹掉），拷一个文件即可。
 const compiledPlatformTextPath = fileURLToPath(new URL('../lib/types/backends/shared/platform-text.js', import.meta.url))
+const compiledSemverRustPath = fileURLToPath(new URL('../lib/types/utils/semver-rust.js', import.meta.url))
+const compiledSessionWasmPath = fileURLToPath(new URL('../lib/types/utils/session-wasm.js', import.meta.url))
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 
 /**
@@ -183,6 +185,8 @@ function copyUpdateModule(dstDir) {
   cpSync(compiledShellQuotePath, join(dstDir, 'utils', 'shellQuote.js'))
   cpSync(new URL('../lib/types/utils/packageRoot.js', import.meta.url), join(dstDir, 'utils', 'packageRoot.js'))
   cpSync(compiledPathsPath, join(dstDir, 'utils', 'paths.js'))
+  cpSync(compiledSemverRustPath, join(dstDir, 'utils', 'semver-rust.js'))
+  cpSync(compiledSessionWasmPath, join(dstDir, 'utils', 'session-wasm.js'))
   cpSync(compiledSessionHistoryPath, join(dstDir, 'sessionHistory.js'))
   // /restart flushes the usage ledger before execve; the mirror must carry it.
   cpSync(new URL('../lib/types/usageStats.js', import.meta.url), join(dstDir, 'usageStats.js'))

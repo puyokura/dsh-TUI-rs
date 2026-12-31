@@ -11,6 +11,8 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { PreviewEntry } from './sessions/index.js'
 import type { AgentViewStatus } from './channel.js'
 import { withoutTeammateReminder } from './compat/agent-team-0.2.0.js'
+import { isJsWhitespaceUnit } from '../utils/preview-fast.js'
+import { foldWhitespaceRust } from '../utils/preview-rust.js'
 
 /** Agent-view row ordering: needs-input first, stopped last. */
 export const AGENT_VIEW_STATUS_ORDER: readonly AgentViewStatus[] = [
@@ -24,9 +26,30 @@ export const AGENT_VIEW_SUMMARY_LIMIT = 160
  *  to this many cells, keeping the session list compact. */
 export const AGENT_VIEW_NAME_LIMIT = 28
 
+const RUST_ONE_LINE_MIN_CHARS = 524_288
+const RUST_ONE_LINE_SAMPLE_UNITS = 4096
+const RUST_ONE_LINE_SAMPLE_WHITESPACE = 768
+
+function denseWhitespace(text: string): boolean {
+  const span = text.length - RUST_ONE_LINE_SAMPLE_UNITS
+  for (let sample = 0; sample < 4; sample += 1) {
+    const start = Math.floor((span * sample) / 3)
+    let count = 0
+    for (let index = start; index < start + RUST_ONE_LINE_SAMPLE_UNITS; index += 1) {
+      if (isJsWhitespaceUnit(text.charCodeAt(index))) count += 1
+    }
+    if (count < RUST_ONE_LINE_SAMPLE_WHITESPACE) return false
+  }
+  return true
+}
+
 /** Collapse every whitespace run (including newlines) into one space so a
  *  multi-paragraph reply always renders as a single row line. */
 export function oneLine(text: string): string {
+  if (text.length >= RUST_ONE_LINE_MIN_CHARS && denseWhitespace(text)) {
+    const rust = foldWhitespaceRust(text)
+    if (rust !== undefined) return rust
+  }
   return text.replace(/\s+/gu, ' ').trim()
 }
 
@@ -87,6 +110,13 @@ export function foldAgentViewEvents(
   base: AgentViewFold,
 ): AgentViewFold {
   const fold = { ...base }
+  // Only the last summary/title in a fold batch survives; flatten them once
+  // after the loop instead of running `oneLine` on every overwritten event.
+  let hasFirstPrompt = base.firstPrompt.length > 0
+  let rawFirstPrompt: string | undefined
+  let rawSummary: string | undefined
+  let rawSummaryNeedsLine = false
+  let rawTitle: string | undefined
   for (let i = start; i < events.length; i += 1) {
     const event = events[i]!
     fold.updatedAt = event.time
@@ -94,12 +124,16 @@ export function foldAgentViewEvents(
       case 'user/message': {
         fold.hasTurns = true
         // compat(dsh 0.2.0, log): a 0.2.0 teammate's first prompt drops its identity block.
-        const text = agentViewTextOf(fold.firstPrompt.length === 0 ? withoutTeammateReminder(event.data).content : event.data.content)
-        if (fold.firstPrompt.length === 0 && text !== undefined) fold.firstPrompt = oneLine(text)
+        const text = agentViewTextOf(hasFirstPrompt ? event.data.content : withoutTeammateReminder(event.data).content)
+        if (!hasFirstPrompt && text !== undefined) {
+          hasFirstPrompt = true
+          rawFirstPrompt = text
+        }
         // The prompt stands in for the summary only until the session
         // starts doing something (a tool call or assistant text replaces it).
         if (fold.summaryKind === 'none' && text !== undefined) {
-          fold.summary = oneLine(text)
+          rawSummary = text
+          rawSummaryNeedsLine = true
           fold.summaryKind = 'prompt'
         }
         break
@@ -107,7 +141,8 @@ export function foldAgentViewEvents(
       case 'assistant/message': {
         const text = agentViewTextOf(event.data.message.content)
         if (text !== undefined) {
-          fold.summary = oneLine(text)
+          rawSummary = text
+          rawSummaryNeedsLine = true
           fold.summaryKind = 'assistant'
         }
         break
@@ -116,14 +151,15 @@ export function foldAgentViewEvents(
         // The current activity beats the prompt it was answering; assistant
         // text beats a tool call.
         if (fold.summaryKind === 'none' || fold.summaryKind === 'prompt') {
-          fold.summary = String(event.data.name)
+          rawSummary = String(event.data.name)
+          rawSummaryNeedsLine = false
           fold.summaryKind = 'tool'
         }
         break
       }
       case 'session/title': {
         const title = (event.data as { title?: unknown }).title
-        if (typeof title === 'string' && title.trim().length > 0) fold.title = oneLine(title)
+        if (typeof title === 'string' && title.trim().length > 0) rawTitle = title
         break
       }
       case 'turn/end': {
@@ -135,6 +171,16 @@ export function foldAgentViewEvents(
         break
     }
   }
+  const firstPromptLine = rawFirstPrompt === undefined ? undefined : oneLine(rawFirstPrompt)
+  if (firstPromptLine !== undefined) fold.firstPrompt = firstPromptLine
+  if (rawSummary !== undefined) {
+    fold.summary = !rawSummaryNeedsLine
+      ? rawSummary
+      : rawSummary === rawFirstPrompt && firstPromptLine !== undefined
+        ? firstPromptLine
+        : oneLine(rawSummary)
+  }
+  if (rawTitle !== undefined) fold.title = oneLine(rawTitle)
   return fold
 }
 

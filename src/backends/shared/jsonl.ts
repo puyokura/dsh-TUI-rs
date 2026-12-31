@@ -33,17 +33,50 @@ export interface JsonlRows {
 export function parseJsonl(raw: string): JsonlRows {
   const records: JsonRecord[] = []
   let badLines = 0
-  for (const line of raw.split('\n')) {
+  let start = 0
+  for (;;) {
+    const newline = raw.indexOf('\n', start)
+    const line = newline === -1 ? raw.slice(start) : raw.slice(start, newline)
     const text = line.endsWith('\r') ? line.slice(0, -1) : line
-    if (text.trim() === '') continue
-    let value: unknown
-    try {
-      value = JSON.parse(text)
-    } catch {
-      badLines += 1
-      continue
+    if (text.charCodeAt(0) === 123 || text.trim() !== '') {
+      let value: unknown
+      try {
+        value = JSON.parse(text)
+      } catch {
+        badLines += 1
+      }
+      if (value !== undefined && isRecord(value)) records.push(value)
     }
-    if (isRecord(value)) records.push(value)
+    if (newline === -1) break
+    start = newline + 1
   }
   return { records, badLines }
+}
+
+/**
+ * Stream JSONL object rows to `visit` without retaining the record array.
+ * @param raw - Whole file text; `\n` and `\r\n` line ends are both accepted.
+ * @param visit - Called once for every object row in file order.
+ * @returns Number of non-empty lines that were not valid JSON.
+ */
+export function scanJsonl(raw: string, visit: (record: JsonRecord) => void): number {
+  let badLines = 0
+  let start = 0
+  for (;;) {
+    const newline = raw.indexOf('\n', start)
+    const line = newline === -1 ? raw.slice(start) : raw.slice(start, newline)
+    const text = line.endsWith('\r') ? line.slice(0, -1) : line
+    if (text.charCodeAt(0) === 123 || text.trim() !== '') {
+      let value: unknown
+      try {
+        value = JSON.parse(text)
+      } catch {
+        badLines += 1
+      }
+      if (value !== undefined && isRecord(value)) visit(value)
+    }
+    if (newline === -1) break
+    start = newline + 1
+  }
+  return badLines
 }

@@ -15,13 +15,14 @@
  */
 import type { ChannelUi } from '../adapter/ports/channel-ui.js'
 import type { ChatRow, SelectionAttachment, TodoPanelItem, ToolCallView, TurnOutcome, TurnUsageSummary } from '../adapter/ports/channel-view.js'
-import { markChannelReadDirty } from '../adapter/channel/read-view.js'
+import { markChannelReadDirty, markChannelReadRowDirty } from '../adapter/channel/read-view.js'
 import type { AgentEvent, AgentEventMeta, AgentEventOf, ContentBlockView, GoalSnapshot, ImageRef, UsageDelta } from '../agent/events.js'
 import { t } from '../i18n.js'
 import { logForDebugging } from '../utils/debug.js'
 import { laneOf } from './activity.js'
 import { buildQuestionRecord, parseQuestionRecordAnswers, parseQuestionRecordQuestions } from './question-record.js'
 import { cleanCommandReport, cleanRenderText, NOTICE_CELLS } from './sanitize.js'
+import { overlapSuffixPrefixRust } from './overlap-rust.js'
 import { appendLiveOutput, type LiveOutputTail } from './live-output.js'
 import { replaySelectionAttachment } from './selection-record.js'
 import { ARGS_PREVIEW_LIMIT, LOCAL_OUTPUT_LIMIT, preview, previewIndented, RESULT_PREVIEW_LIMIT, trimLocalRows } from './transcript.js'
@@ -97,7 +98,16 @@ const NO_IMAGES: readonly ImageRef[] = []
 /** Joined, trimmed text of every `text` block (what a bubble or card body shows). */
 export function textOfBlocks(blocks: readonly ContentBlockView[] | undefined): string {
   // Unknown block kinds are skipped, never fatal (v1 renders text blocks only).
-  return (blocks ?? []).map(block => (block.type === 'text' ? block.text : '')).join('').trim()
+  if (blocks === undefined || blocks.length === 0) return ''
+  if (blocks.length === 1) {
+    const block = blocks[0]!
+    return block.type === 'text' ? (block.text ?? '').trim() : ''
+  }
+  let out = ''
+  for (const block of blocks) {
+    if (block.type === 'text') out += block.text ?? ''
+  }
+  return out.trim()
 }
 
 /** Create the shared projector over one channel state. */
@@ -111,6 +121,9 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
   const sealedReasoning: ChatRow[] = []
   /** Wall-clock start of the current reasoning row (durationMs on settle). */
   let reasoningStart = 0
+  /** Cached debug gate: refreshed once per apply batch / settle call so a
+   *  replay does not touch process.env for every reasoning row. */
+  let debugLogging = Boolean(process.env.DSH_TUI_DEBUG)
   /** Decode-throughput fold for the current turn. One step is one model call
    *  plus its tools; summing only first-token → message spans excludes tool
    *  execution and per-request TTFT from generation speed. */
@@ -213,7 +226,22 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
   let eventModel: string | undefined
   /** Backend occupancy is independent of the last request's billed usage. */
   let contextUsage: AgentEventOf<'context.usage'> | undefined
-  const assistantRowsByStep = new Map<string, ChatRow>()
+  const assistantRowsByStep = new Map<number, Map<number, ChatRow>>()
+  const stepRow = (turn: number, step: number): ChatRow | undefined => assistantRowsByStep.get(turn)?.get(step)
+  const setStepRow = (turn: number, step: number, row: ChatRow): void => {
+    let steps = assistantRowsByStep.get(turn)
+    if (steps === undefined) {
+      steps = new Map()
+      assistantRowsByStep.set(turn, steps)
+    }
+    steps.set(step, row)
+  }
+  const deleteStepRow = (turn: number, step: number): void => {
+    const steps = assistantRowsByStep.get(turn)
+    if (steps === undefined) return
+    steps.delete(step)
+    if (steps.size === 0) assistantRowsByStep.delete(turn)
+  }
   /** Hot-path cache for the active streaming text (turn, step) → row so repeat
    *  deltas skip `${turn}:${step}` string allocation, map lookups, and double
    *  `touchRow` dirty writes. Cleared on any row removal, discard, settle,
@@ -227,16 +255,28 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
    * whose seqs may overlap live ones and are never matched.
    */
   const assistantRowsBySeq = new Map<number, ChatRow>()
-  const lastTextDelta = new Map<ChatRow, string>()
-  const stepKey = (turn: number, step: number): string => `${turn}:${step}`
-  const touchRow = (row: ChatRow): void => { markChannelReadDirty(row); markChannelReadDirty(state.rows) }
+  /** Per-row legacy delta state: the last delta and the flat tail used for
+   *  cumulative/overlap checks (never against the accumulated rope). Small
+   *  deltas keep 64 characters; a wider overlap doubles that capacity up to
+   *  4096 for the row. */
+  const textStates = new Map<ChatRow, { last: string | undefined; tail: string | undefined; tailLimit: number }>()
+  const TEXT_OVERLAP_LIMIT = 4096
+  const TEXT_TAIL_KEEP = 64
+  /** A backend's own anchor beyond the sequence (DSH uses the seq string). Only
+   *  a numeric anchor can equal String(seq), so avoid formatting seq otherwise. */
+  const isSeqAnchor = (anchor: string, seq: number): boolean => {
+    if (anchor === '') return true
+    const first = anchor.charCodeAt(0)
+    return first >= 48 && first <= 57 && anchor === String(seq)
+  }
+  const touchRow = (row: ChatRow): void => { markChannelReadRowDirty(row, state.rows) }
   /** The last keyed notice row (updated in place while it stays last). */
   let keyedNoticeRow: { readonly key: string; readonly row: ChatRow } | undefined
   /** The live toast of each notice key (a repeat replaces it). */
   const keyedToasts = new Map<string, () => void>()
   const appendRow = (row: ChatRow): void => { state.rows.push(row); markChannelReadDirty(state.rows) }
   const removeRow = (row: ChatRow): void => {
-    const index = state.rows.indexOf(row)
+    const index = state.rows.lastIndexOf(row)
     if (index !== -1) {
       state.rows.splice(index, 1)
       markChannelReadDirty(state.rows)
@@ -245,19 +285,18 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
     if (activeStreamStep?.row === row) activeStreamStep = undefined
     if (reasoning === row) reasoning = undefined
     if (lastReasoningRow?.row === row) lastReasoningRow = undefined
-    const sealedIndex = sealedReasoning.indexOf(row)
+    const sealedIndex = sealedReasoning.lastIndexOf(row)
     if (sealedIndex !== -1) sealedReasoning.splice(sealedIndex, 1)
-    lastTextDelta.delete(row)
+    textStates.delete(row)
     if (row.seq !== undefined && assistantRowsBySeq.get(row.seq) === row) assistantRowsBySeq.delete(row.seq)
   }
 
   const discardAttempt = (turn: number, step: number): void => {
-    const key = stepKey(turn, step)
-    const row = assistantRowsByStep.get(key)
+    const row = stepRow(turn, step)
     if (row !== undefined && row.seq === undefined) {
       state.responseChars = Math.max(0, state.responseChars - row.text.length)
       removeRow(row)
-      assistantRowsByStep.delete(key)
+      deleteStepRow(turn, step)
     }
     if (activeStreamStep !== undefined && activeStreamStep.turn === turn && activeStreamStep.step === step) {
       activeStreamStep = undefined
@@ -276,29 +315,87 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
   /** Live deltas are ordered by the backend's stream fence and must stay
    * byte-exact. Positioned (legacy durable) deltas may instead repeat a
    * cumulative prefix after a reconnect/proxy replay. */
+  const setTail = (state: { tail: string | undefined; tailLimit: number }, text: string): void => {
+    const keep = Math.min(text.length, state.tailLimit)
+    const part = keep === text.length ? text : text.slice(text.length - keep)
+    state.tail = (' ' + part).slice(1)
+  }
+  const storedTail = (row: ChatRow, state: { tail: string | undefined; tailLimit: number }, needed: number): string => {
+    let tail = state.tail
+    if (tail === undefined || tail.length < needed) {
+      while (state.tailLimit < needed && state.tailLimit < TEXT_OVERLAP_LIMIT) {
+        state.tailLimit = Math.min(TEXT_OVERLAP_LIMIT, state.tailLimit * 2)
+      }
+      const keep = Math.min(row.text.length, state.tailLimit)
+      const part = keep === row.text.length ? row.text : row.text.slice(row.text.length - keep)
+      tail = (' ' + part).slice(1)
+      state.tail = tail
+    }
+    return tail
+  }
+  const updateTail = (state: { tail: string | undefined; tailLimit: number }, added: string): void => {
+    const tail = state.tail!
+    const limit = state.tailLimit
+    const combined = tail + added
+    const bounded = combined.length > limit ? combined.slice(combined.length - limit) : combined
+    state.tail = (' ' + bounded).slice(1)
+  }
   const appendTextDelta = (row: ChatRow, delta: string, legacy: boolean): void => {
     if (delta === '') return
     if (!legacy) {
       row.text += delta
+      const state = textStates.get(row)
+      if (state !== undefined && state.tail !== undefined) updateTail(state, delta)
       touchRow(row)
       return
     }
-    if (lastTextDelta.get(row) === delta) return
-    lastTextDelta.set(row, delta)
-    if (delta.startsWith(row.text)) {
+    let state = textStates.get(row)
+    if (state === undefined) {
+      state = { last: undefined, tail: undefined, tailLimit: TEXT_TAIL_KEEP }
+      textStates.set(row, state)
+    }
+    if (state.last === delta) return
+    state.last = delta
+    const previousLength = row.text.length
+    if (previousLength === 0) {
       row.text = delta
+      setTail(state, delta)
       touchRow(row)
       return
     }
-    const maxOverlap = Math.min(row.text.length, delta.length, 4096)
-    for (let size = maxOverlap; size > 0; size--) {
-      if (row.text.endsWith(delta.slice(0, size))) {
-        row.text += delta.slice(size)
+    if (delta.length >= previousLength && (delta.slice(0, previousLength) === (
+      previousLength <= TEXT_OVERLAP_LIMIT ? storedTail(row, state, previousLength) : row.text
+    ))) {
+      row.text = delta
+      setTail(state, delta)
+      touchRow(row)
+      return
+    }
+    const maxOverlap = Math.min(previousLength, delta.length, TEXT_OVERLAP_LIMIT)
+    const tail = storedTail(row, state, maxOverlap)
+    if (maxOverlap >= 512) {
+      const overlap = overlapSuffixPrefixRust(tail, delta, maxOverlap)
+      if (overlap !== undefined) {
+        const suffix = delta.slice(overlap)
+        row.text += suffix
+        updateTail(state, suffix)
         touchRow(row)
         return
       }
     }
+    search: for (let size = maxOverlap; size > 0; size--) {
+      const base = tail.length - size
+      for (let at = 0; at < size; at += 1) {
+        if (tail.charCodeAt(base + at) !== delta.charCodeAt(at)) continue search
+      }
+      const suffix = delta.slice(size)
+      row.text += suffix
+      updateTail(state, suffix)
+      touchRow(row)
+      return
+    }
     row.text += delta
+    updateTail(state, delta)
     touchRow(row)
   }
 
@@ -357,14 +454,14 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
         const sealedIdx = sealedReasoning.indexOf(reasoning)
         if (sealedIdx !== -1) sealedReasoning.splice(sealedIdx, 1)
         reasoningStart = Date.now() - (reasoning.durationMs ?? 0)
-        logForDebugging('thinking: revived sealed reasoning row for same step')
+        if (debugLogging) logForDebugging('thinking: revived sealed reasoning row for same step')
         return reasoning
       }
       reasoningStart = Date.now()
       reasoning = { id: deps.rowIds.value, kind: 'reasoning', text: '', streaming: true, ...seq !== undefined ? { seq } : {} }
       deps.rowIds.value += 1
       appendRow(reasoning)
-      logForDebugging('thinking: reasoning row open (expanded)')
+      if (debugLogging) logForDebugging('thinking: reasoning row open (expanded)')
     }
     if (turn !== undefined && step !== undefined) {
       lastReasoningRow = { row: reasoning, turn, step }
@@ -390,10 +487,10 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
     touchRow(reasoning)
     sealedReasoning.push(reasoning)
     reasoning = undefined
-    logForDebugging(`thinking: folded at ${where} (${duration}ms)`)
+    if (debugLogging) logForDebugging(`thinking: folded at ${where} (${duration}ms)`)
   }
 
-  const settleStreaming = (): void => {
+  const settleStreamingState = (): void => {
     if (streaming !== undefined) { streaming.streaming = false; touchRow(streaming) }
     streaming = undefined
     activeStreamStep = undefined
@@ -407,7 +504,12 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
       touchRow(reasoning)
     }
     reasoning = undefined
-    if (folded > 0) logForDebugging(`thinking: folded ${folded} reasoning row(s) at turn settle`)
+    if (folded > 0 && debugLogging) logForDebugging(`thinking: folded ${folded} reasoning row(s) at turn settle`)
+  }
+
+  const settleStreaming = (): void => {
+    debugLogging = Boolean(process.env.DSH_TUI_DEBUG)
+    settleStreamingState()
   }
 
   /**
@@ -522,13 +624,12 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
         ) {
           row = activeStreamStep.row
         } else {
-          const key = stepKey(turn, step)
-          const existing = assistantRowsByStep.get(key)
+          const existing = stepRow(turn, step)
           if (existing !== undefined) {
             row = existing
           } else {
             row = ensureStreaming(seq)
-            assistantRowsByStep.set(key, row)
+            setStepRow(turn, step, row)
           }
           streaming = row
           activeStreamStep = { turn, step, row }
@@ -635,15 +736,28 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
     // A canonical settlement embeds its complete attempt; older settlements
     // may omit reasoning that is still durably recorded in legacy deltas.
     const canonical = event.canonical
-    const text = textOfBlocks(event.blocks)
     const images = event.images ?? NO_IMAGES
-    const reasoningText = event.blocks
-      .map(block => (block.type === 'reasoning' ? block.text : ''))
-      .join('')
+    let text = ''
+    let reasoningText = ''
+    let assistantTokens = 0
+    let thinkingTokens = 0
+    for (const block of event.blocks) {
+      if (block.type === 'text') {
+        text += block.text ?? ''
+        if (block.text) assistantTokens += estimateTokens(block.text)
+      } else if (block.type === 'reasoning') {
+        reasoningText += block.text
+        if (block.text) thinkingTokens += estimateTokens(block.text)
+      }
+    }
+    text = text.trim()
     // A backend's own message anchor beyond the seq (DSH anchors are the
     // seq, so DSH rows carry none) is how "load earlier" finds the durable
     // message a folded row came from.
-    const anchor = event.anchor === '' || event.anchor === String(event.seq) ? undefined : event.anchor
+    const anchor = isSeqAnchor(event.anchor, event.seq) ? undefined : event.anchor
+    const msgTurn = event.turn
+    const msgStep = event.step
+    const hasMsgStep = msgTurn !== undefined && msgStep !== undefined
     const settledReasoning = lastReasoningRow !== undefined && lastReasoningRow.turn === event.turn && lastReasoningRow.step === event.step
       ? lastReasoningRow.row : reasoning
     if (settledReasoning !== undefined) {
@@ -654,6 +768,8 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
         else if (anchor !== undefined && settledReasoning.anchor === undefined) settledReasoning.anchor = anchor
       } else {
         settledReasoning.text = reasoningText
+        const state = textStates.get(settledReasoning)
+        if (state !== undefined) { state.tail = undefined; state.tailLimit = TEXT_TAIL_KEEP }
         settledReasoning.seq ??= event.seq
         if (anchor !== undefined) settledReasoning.anchor ??= anchor
         touchRow(settledReasoning)
@@ -669,8 +785,8 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
         ...(anchor === undefined ? {} : { anchor }),
       }
       deps.rowIds.value += 1
-      const textRow = assistantRowsByStep.get(stepKey(event.turn as number, event.step as number))
-      const textIndex = textRow === undefined ? -1 : state.rows.indexOf(textRow)
+      const textRow = hasMsgStep ? stepRow(msgTurn, msgStep) : undefined
+      const textIndex = textRow === undefined ? -1 : state.rows.lastIndexOf(textRow)
       if (textIndex === -1) appendRow(rebuilt)
       else { state.rows.splice(textIndex, 0, rebuilt); markChannelReadDirty(state.rows) }
     }
@@ -682,23 +798,22 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
     // turn/step; a message without them must never collide onto a
     // previous step's row (a bare `undefined:undefined` key would make
     // every turn/step-less message reuse the FIRST one's assistant row).
-    const msgTurn = event.turn
-    const msgStep = event.step
-    const msgKey = msgTurn !== undefined && msgStep !== undefined
-      ? stepKey(msgTurn, msgStep)
-      : undefined
-    const row = (msgKey !== undefined ? assistantRowsByStep.get(msgKey) : undefined) ?? streaming ??
+    const row = (hasMsgStep ? stepRow(msgTurn, msgStep) : undefined) ?? streaming ??
       (text || images.length > 0 ? assistantRowsBySeq.get(event.seq) ?? openStreaming(event.seq) : undefined)
     if (row !== undefined && canonical && !text && images.length === 0) {
       removeRow(row)
-      if (msgKey !== undefined) assistantRowsByStep.delete(msgKey)
+      if (hasMsgStep) deleteStepRow(msgTurn, msgStep)
     } else if (row !== undefined) {
-      if (msgKey !== undefined) assistantRowsByStep.set(msgKey, row)
+      if (hasMsgStep) setStepRow(msgTurn, msgStep, row)
       row.seq ??= event.seq
       indexAssistantRow(row)
       if (anchor !== undefined) row.anchor ??= anchor
       row.time = event.time
       if (text || canonical) row.text = text
+      if (text || canonical) {
+        const state = textStates.get(row)
+        if (state !== undefined) { state.tail = undefined; state.tailLimit = TEXT_TAIL_KEEP }
+      }
       row.images = images.length === 0 ? undefined : images
       row.streaming = false
       // Live settles keep the smooth-reveal cursor alive (a one-shot
@@ -721,7 +836,7 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
       reasoning.thinkingOpen = state.thinkingFold === 'full'
       touchRow(reasoning)
       sealedReasoning.push(reasoning)
-      logForDebugging(`thinking: step sealed (${reasoning.durationMs}ms), expanded until turn/end`)
+      if (debugLogging) logForDebugging(`thinking: step sealed (${reasoning.durationMs}ms), expanded until turn/end`)
     }
     reasoning = undefined
     if (activeAttempt !== undefined && activeAttempt.turn === event.turn && activeAttempt.step === event.step) activeAttempt = undefined
@@ -766,13 +881,8 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
     }
     // Context-bar segmentation (pi-nano-context style): assistant text and
     // tool calls in the assistant segment, thinking separately.
-    for (const block of event.blocks) {
-      if (block.type === 'text' && block.text) {
-        state.contextSegments.assistant += estimateTokens(block.text)
-      } else if (block.type === 'reasoning' && block.text) {
-        state.contextSegments.thinking += estimateTokens(block.text)
-      }
-    }
+    state.contextSegments.assistant += assistantTokens
+    state.contextSegments.thinking += thinkingTokens
   }
 
   const applyUserMessage = (event: AgentEventOf<'user.message'>): void => {
@@ -898,7 +1008,7 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
         seq: event.seq,
         // A native anchor beyond the seq (DSH anchors are the seq, so DSH
         // rows carry none) is what a backend rewind needs.
-        ...(event.anchor === '' || event.anchor === String(event.seq) ? {} : { anchor: event.anchor }),
+        ...(isSeqAnchor(event.anchor, event.seq) ? {} : { anchor: event.anchor }),
       })
       state.lastUserText = text || t('transcript-image-message', { count: images.length })
       // The context estimate counts everything sent to the model: typed
@@ -1082,7 +1192,7 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
     openStep = undefined
     deps.inputConvergence.cancelInFlight = false
     state.cancelPending = false
-    settleStreaming()
+    settleStreamingState()
     state.working = false
     state.activeToolCount = 0
     if (tpsTurn !== undefined && tpsTurn === event.turn) {
@@ -1395,7 +1505,7 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
         turnLedger.usageSeen = false
         turnLedger.startedAt = event.time
         turnLedger.model = undefined
-        turnFailedAttempts.clear()
+        if (turnFailedAttempts.size > 0) turnFailedAttempts.clear()
         // Keep the prior turn visible until this turn produces a measurable
         // decode span, while starting a fresh weighted step fold.
         tpsBeforeTurn = state.tps
@@ -1632,6 +1742,7 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
    * compaction row).
    */
   const apply = (events: readonly AgentEvent[], meta: AgentEventMeta): void => {
+    debugLogging = Boolean(process.env.DSH_TUI_DEBUG)
     if (!meta.replay) {
       for (const event of events) applyEvent(event)
       return
@@ -1645,7 +1756,7 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
     eventModel = undefined
     assistantRowsByStep.clear()
     activeStreamStep = undefined
-    lastTextDelta.clear()
+    textStates.clear()
     // Rows still on screen when a replay starts keep matching by seq, so a
     // replay over painted history reuses them instead of duplicating them.
     // Everything the replay leaves behind is settled history, so the reused
@@ -1698,7 +1809,7 @@ export function createChannelProjection(state: ProjectionState, deps: ChannelPro
     eventModel = undefined
     assistantRowsByStep.clear()
     assistantRowsBySeq.clear()
-    lastTextDelta.clear()
+    textStates.clear()
     lastNotedTurnModel = undefined
     tpsTurn = undefined
     tpsStep = undefined

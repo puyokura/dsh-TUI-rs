@@ -1,3 +1,5 @@
+import { extractMentionsRust } from './mentions-rust.js'
+
 /**
  * `@` file-mention parsing (issue #15).
  *
@@ -69,6 +71,10 @@ function splitLineSuffix(raw: string): LineRange | undefined {
 
 /** Extract every `@` mention in `text` (typed order, duplicates kept out). */
 export function extractMentions(text: string): MentionToken[] {
+  if (mentionRustCandidate(text)) {
+    const rust = extractMentionsRust(text)
+    if (rust !== undefined) return rust
+  }
   const tokens: MentionToken[] = []
   const seen = new Set<string>()
   let index = 0
@@ -115,6 +121,34 @@ export function extractMentions(text: string): MentionToken[] {
     }
   }
   return tokens
+}
+
+/** Dense, bounded prompts are where the tokenizer beats the JS scanner; a
+ *  prefix sample gates sparse long prompts back to TS. */
+function mentionRustCandidate(text: string): boolean {
+  if (text.length < 512) return false
+  if (text.length <= 65_536) {
+    let at = -1
+    let count = 0
+    while ((at = text.indexOf('@', at + 1)) !== -1) {
+      count += 1
+      if (count >= 8) return true
+    }
+    return false
+  }
+  const window = 4096
+  for (const start of [0, (text.length - window) >> 1, text.length - window]) {
+    const end = start + window
+    let at = start - 1
+    let count = 0
+    while (count < 64) {
+      at = text.indexOf('@', at + 1)
+      if (at === -1 || at >= end) break
+      count += 1
+    }
+    if (count < 64) return false
+  }
+  return true
 }
 
 /**

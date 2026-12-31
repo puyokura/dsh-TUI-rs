@@ -78,8 +78,12 @@ export function createInputActions(
         return
       }
       // The current session is being used — move it to the MRU front
-      // (/resume sorts by last-used).
-      touch(state.agentId)
+      // (/resume sorts by last-used). Keep the synchronous file rewrite off
+      // the submit critical path so delivery is not held behind disk I/O.
+      const sessionId = state.agentId
+      setImmediate(() => {
+        try { touch(sessionId) } catch { /* MRU is best-effort */ }
+      })
       dispatchUserText(trimmed, 'followup', submittedImages)
     },
 
@@ -91,7 +95,10 @@ export function createInputActions(
       const state = getState()
       const trimmed = text.trim()
       if (!trimmed) return
-      touch(state.agentId)
+      const sessionId = state.agentId
+      setImmediate(() => {
+        try { touch(sessionId) } catch { /* MRU is best-effort */ }
+      })
       // Same tui/input decision pass as submit; the delivery re-validates
       // the live agent after the await. Official dsh-agent rc.6: steer() is
       // synchronous void — the message enters the next-step inbox; a

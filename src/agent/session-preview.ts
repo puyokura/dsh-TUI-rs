@@ -30,20 +30,40 @@ export function conversation(event: AgentEvent): boolean {
  * can only move to that call's left, so no second scan is needed. */
 export function sessionPreview(events: readonly AgentEvent[], limit: number, hasEarlier: boolean): SessionPreview {
   if (events.length === 0) return { events, hasEarlier }
-  const starts: number[] = []
-  const results = new Map<string, number>()
-  const key = (event: { readonly parentCallId?: string; readonly callId: string }): string => JSON.stringify([event.parentCallId ?? null, event.callId])
-  let start = 0
+  const results = new Map<string | null, Map<string, number>>()
+  const calls: { index: number; turnStart: number; parent: string | null; callId: string }[] = []
+  const keepFrom = Math.max(0, events.length - limit)
+  let turnStart = 0
+  let cut = 0
   for (let i = 0; i < events.length; i += 1) {
     const event = events[i]!
-    if (event.type === 'turn.start') start = i
-    starts.push(start)
-    if (event.type === 'tool.result') results.set(key(event), i)
+    if (event.type === 'turn.start') turnStart = i
+    if (i === keepFrom) cut = turnStart
+    if (event.type === 'tool.result') {
+      const parent = event.parentCallId ?? null
+      const byCall = results.get(parent)
+      if (byCall === undefined) results.set(parent, new Map([[event.callId, i]]))
+      else byCall.set(event.callId, i)
+    } else if (event.type === 'tool.call') {
+      calls.push({ index: i, turnStart, parent: event.parentCallId ?? null, callId: event.callId })
+    }
   }
-  let cut = starts[Math.max(0, events.length - limit)]!
-  for (let i = cut - 1; i >= 0; i -= 1) {
-    const event = events[i]!
-    if (i < cut && event.type === 'tool.call' && (results.get(key(event)) ?? -1) >= cut) cut = starts[i]!
+  let callIndex = calls.length - 1
+  for (;;) {
+    while (callIndex >= 0 && calls[callIndex]!.index >= cut) callIndex -= 1
+    if (callIndex < 0) break
+    const call = calls[callIndex]!
+    if ((results.get(call.parent)?.get(call.callId) ?? -1) >= cut) cut = call.turnStart
+    else callIndex -= 1
   }
-  return { events: events.slice(cut), hasEarlier: hasEarlier || events.slice(0, cut).some(conversation) }
+  let earlier = hasEarlier
+  if (!earlier) {
+    for (let i = 0; i < cut; i += 1) {
+      if (conversation(events[i]!)) {
+        earlier = true
+        break
+      }
+    }
+  }
+  return { events: events.slice(cut), hasEarlier: earlier }
 }

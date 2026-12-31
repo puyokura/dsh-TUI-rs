@@ -215,6 +215,15 @@ export function createRpcClient(options: {
       }
       if (method !== undefined) {
         const params = rec(message.params) ?? {}
+        if (listeners.size === 1) {
+          const listener = listeners.values().next().value!
+          try {
+            listener(method, params)
+          } catch (error) {
+            options.debug(`codex rpc: ${method} listener threw (${errorText(error)})`)
+          }
+          return
+        }
         for (const listener of [...listeners]) {
           try {
             listener(method, params)

@@ -5,11 +5,20 @@ import { arr, num, rec, str, type Rec } from '../narrow.js'
 import { narrationOf, usageOf } from './content.js'
 import type { OpenAttempt } from './types.js'
 
+type Mutable<T> = { -readonly [K in keyof T]: T[K] }
+
 /** Abort diagnostics the CLI appends to `result.errors` (never shown). */
 const EDE_DIAGNOSTIC = '[ede_diagnostic]'
 /** Settled API message ids remembered (a late block only ever trails the
  *  response it belongs to by a few messages). */
 export const MAX_SETTLED_ATTEMPTS = 256
+
+/** The narration carried by an open attempt's own text, without rescanning an
+ *  ever-growing stream on every emitted delta. */
+export function narrationOfAttempt(open: OpenAttempt): string | undefined {
+  if (open.streamText === '') return narrationOf(open.text)
+  return open.streamLineDone ? open.streamNarration : undefined
+}
 
 export function createAttemptTranslator(context: {
   stepOpen: boolean
@@ -28,6 +37,9 @@ export function createAttemptTranslator(context: {
   nextSeq(): number
 }) {
   const { settledAttempts, now, nextSeq } = context
+  /** Insertion-ordered settled ids for bounded eviction. */
+  const settledOrder: string[] = []
+  let settledOrderPos = 0
   const closeStep = (out: AgentEvent[]): void => {
     if (!context.stepOpen) return
     context.stepOpen = false
@@ -46,7 +58,14 @@ export function createAttemptTranslator(context: {
     // reporting on it: a notice stands where a user bubble would be.
     const notified = origin === 'system' && context.notificationTurnExpected
     context.notificationTurnExpected = false
-    out.push({ type: 'turn.start', turn: context.turn, origin: notified ? 'notification' : origin, time: now(), ...(userMessageId === undefined ? {} : { userMessageId }) })
+    const event: Mutable<AgentEventOf<'turn.start'>> = {
+      type: 'turn.start',
+      turn: context.turn,
+      origin: notified ? 'notification' : origin,
+      time: now(),
+    }
+    if (userMessageId !== undefined) event.userMessageId = userMessageId
+    out.push(event)
     if (notified) out.push({ type: 'notice', level: 'info', text: claudeText('claude-notification-turn') })
   }
 
@@ -55,20 +74,37 @@ export function createAttemptTranslator(context: {
     const open = context.attempt
     if (open === undefined) return
     context.attempt = undefined
-    settledAttempts.add(open.id)
-    if (settledAttempts.size > MAX_SETTLED_ATTEMPTS) settledAttempts.delete(settledAttempts.values().next().value!)
+    if (settledAttempts.size === 0 && settledOrder.length > 0) {
+      settledOrder.length = 0
+      settledOrderPos = 0
+    }
+    if (!settledAttempts.has(open.id)) {
+      if (settledOrder.length < MAX_SETTLED_ATTEMPTS) {
+        settledOrder.push(open.id)
+      } else {
+        const oldest = settledOrder[settledOrderPos]!
+        settledAttempts.delete(oldest)
+        settledOrder[settledOrderPos] = open.id
+        settledOrderPos = settledOrderPos + 1 === MAX_SETTLED_ATTEMPTS ? 0 : settledOrderPos + 1
+      }
+      settledAttempts.add(open.id)
+    }
     // A reply that narrated keeps the working line narrating until the turn
     // ends (the fold's freshness window is the turn itself). A streamed
     // response never re-delivers its blocks; the settled message carries them.
-    const complete = narrationOf(open.streamText !== '' ? open.streamText : open.text)
+    const complete = narrationOfAttempt(open)
     if (complete !== undefined) context.narrated = complete
     const blocks: ContentBlockView[] = []
     if (open.reasoning !== '' || open.blocks > 0) blocks.push({ type: 'reasoning', text: open.reasoning })
     if (open.text !== '') blocks.push({ type: 'text', text: open.text })
-    const usage = open.usage === undefined && open.outputTokens === undefined
-      ? undefined
-      : { ...open.usage, ...(open.outputTokens === undefined ? {} : { output: open.outputTokens }) }
-    out.push({
+    let usage: Mutable<UsageDelta> | undefined
+    if (open.usage !== undefined && open.outputTokens !== undefined) {
+      usage = { ...open.usage }
+      usage.output = open.outputTokens
+    } else {
+      usage = open.usage ?? (open.outputTokens === undefined ? undefined : { output: open.outputTokens })
+    }
+    const event: Mutable<AgentEventOf<'assistant.message'>> = {
       type: 'assistant.message',
       seq: nextSeq(),
       anchor: open.id,
@@ -76,12 +112,13 @@ export function createAttemptTranslator(context: {
       step: open.step,
       attemptId: open.id,
       time: now(),
-      ...(open.model === undefined ? {} : { model: open.model }),
       blocks,
-      ...(usage === undefined ? {} : { usage }),
-      ...(open.aborted ? { interrupted: true as const } : {}),
       canonical: true,
-    })
+    }
+    if (open.model !== undefined) event.model = open.model
+    if (usage !== undefined) event.usage = usage
+    if (open.aborted) event.interrupted = true
+    out.push(event)
   }
 
   /** Open an attempt for `id` (a new API response), closing the previous one. */
@@ -94,14 +131,21 @@ export function createAttemptTranslator(context: {
     context.step += 1
     context.stepOpen = true
     out.push({ type: 'step.start', turn: context.turn, step: context.step })
-    out.push({ type: 'assistant.attempt.start', attemptId: id, turn: context.turn, step: context.step, ...(model === undefined ? {} : { model }) })
+    const startEvent: Mutable<AgentEventOf<'assistant.attempt.start'>> = {
+      type: 'assistant.attempt.start',
+      attemptId: id,
+      turn: context.turn,
+      step: context.step,
+    }
+    if (model !== undefined) startEvent.model = model
+    out.push(startEvent)
     // `message_start.model` is the CLI's own confirmation of the model a
     // request ran on: an in-place switch shows up here first.
     if (model !== undefined && model !== '' && context.currentModel !== '' && model !== context.currentModel) {
       context.currentModel = model
       out.push({ type: 'model.changed', model, source: 'settings' })
     }
-    context.attempt = { id, step: context.step, model, reasoning: '', text: '', streamText: '', blocks: 0, aborted: false, usage, outputTokens: undefined, streamTools: new Map() }
+    context.attempt = { id, step: context.step, model, reasoning: '', text: '', streamText: '', streamLineDone: false, streamNarration: undefined, blocks: 0, aborted: false, usage, outputTokens: undefined }
     return context.attempt
   }
 
@@ -128,7 +172,8 @@ export function createAttemptTranslator(context: {
         const callId = str(block.id)
         const name = str(block.name)
         if (callId === undefined) return out
-        open.streamTools.set(index, callId)
+        const streamTools = open.streamTools ??= new Map()
+        streamTools.set(index, callId)
         out.push(delta(open, { kind: 'tool-args', callId, partialJson: '', ...(name === undefined ? {} : { name }) }, index))
         return out
       }
@@ -141,7 +186,16 @@ export function createAttemptTranslator(context: {
           case 'text_delta': {
             const text = str(body.text) ?? ''
             if (text !== '') {
-              open.streamText += text
+              if (!open.streamLineDone) {
+                const newline = text.indexOf('\n')
+                if (newline === -1) {
+                  open.streamText += text
+                } else {
+                  open.streamText += text.slice(0, newline + 1)
+                  open.streamLineDone = true
+                  open.streamNarration = narrationOf(open.streamText)
+                }
+              }
               out.push(delta(open, { kind: 'text', text }, index))
             }
             return out
@@ -154,7 +208,7 @@ export function createAttemptTranslator(context: {
             return out
           }
           case 'input_json_delta': {
-            const callId = open.streamTools.get(index)
+            const callId = open.streamTools?.get(index)
             const partialJson = str(body.partial_json) ?? ''
             if (callId !== undefined && partialJson !== '') out.push(delta(open, { kind: 'tool-args', callId, partialJson }, index))
             return out

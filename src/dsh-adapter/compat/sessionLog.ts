@@ -48,7 +48,6 @@
  * @module @deepseek-harness-tui/dsh-tui/compat/sessionLog
  */
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { decodeStorageRecordRust, filterSessionEventsRust, storageRecordMemberCountRust } from '../sessions/digest-rust.js'
 import { createRequire } from 'node:module'
 import {
   appendFileSync,
@@ -83,6 +82,7 @@ export const LEGACY_SESSION_EVENT_TYPES: readonly string[] = ['activity/status',
 
 /** Zstd frame magic number, little-endian (0xFD2FB528). */
 const ZSTD_MAGIC = 0xfd2fb528
+const ZSTD_MAGIC_BYTES = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
 
 /**
  * Session-log storage roots, in priority order, mirroring the persistence
@@ -149,6 +149,7 @@ function parseGenerationName(name: string): GenerationCandidate | undefined {
  *   caller's historical contract).
  */
 function selectGenerationLog(dir: string, compressedOnly: boolean): SessionLogFile | undefined {
+  if (!existsSync(dir)) return undefined
   let entries: string[]
   try {
     entries = readdirSync(dir)
@@ -184,6 +185,7 @@ function selectGenerationLog(dir: string, compressedOnly: boolean): SessionLogFi
 export function findSessionLogFile(sessionId: string): string | undefined {
   if (!isSafeSessionId(sessionId)) return undefined
   for (const root of sessionsRoots()) {
+    if (!existsSync(root)) continue
     let workspaces: string[]
     try {
       workspaces = readdirSync(root)
@@ -408,8 +410,6 @@ function decodeStorageRecordLocal(value: unknown): SessionEvent[] {
   if (tag !== 'text-chunks' && tag !== 'reasoning-chunks' && tag !== 'tool-call-chunks') {
     return [value as SessionEvent]
   }
-  const rust = decodeStorageRecordRust(value)
-  if (rust !== undefined) return rust as SessionEvent[]
   return expandChunkRow(validateChunkRow(value, tag))
 }
 
@@ -418,18 +418,14 @@ function storageRecordMemberCount(value: unknown): number {
   if (!isRecordValue(value)) return 1
   const tag = value['type']
   if (tag !== 'text-chunks' && tag !== 'reasoning-chunks' && tag !== 'tool-call-chunks') return 1
-  const rust = storageRecordMemberCountRust(value)
-  if (rust !== undefined) return rust
   const row = validateChunkRow(value, tag)
   return (tag === 'tool-call-chunks' ? row.data.args! : row.data.texts!).length
 }
 
 /**
- * Event filtering and inherited-prefix skipping are batched into the Rust
- * filter: records accumulate up to FILTER_BATCH_SIZE events while both budgets
- * have headroom. A packed row is settled before its pre-decode check when that
- * check would truncate. Only the fields the filter reads cross the WASM
- * boundary; the event bodies stay in JS and are selected by index.
+ * Event filtering and inherited-prefix skipping batch records up to
+ * FILTER_BATCH_SIZE events while both budgets have headroom. A packed row is
+ * settled before its pre-decode check when that check would truncate.
  */
 interface PendingFilterBatch {
   readonly events: SessionEvent[]
@@ -516,6 +512,7 @@ interface SessionLogFile {
 function findSessionLogFileAnyEncoding(sessionId: string): SessionLogFile | undefined {
   if (!isSafeSessionId(sessionId)) return undefined
   for (const root of sessionsRoots()) {
+    if (!existsSync(root)) continue
     let workspaces: string[]
     try {
       workspaces = readdirSync(root)
@@ -883,16 +880,7 @@ function readEvents(
   }
   const flushPending = (): boolean => {
     if (pending.events.length === 0) return true
-    const rust = filterSessionEventsRust(
-      pending.seqs,
-      pending.flags,
-      scanned,
-      events.length,
-      maxEvents,
-      maxScanned,
-      skipBelowSeq,
-    )
-    const filtered = rust ?? filterEventsFallback(
+    const filtered = filterEventsFallback(
       pending,
       scanned,
       events.length,
@@ -1191,26 +1179,43 @@ export function readPhysicalHeaderSeedLengthForSession(sessionId: string): numbe
  * @param buf - Raw file bytes.
  * @returns Parsed event envelopes, in log order.
  */
-function decodeEvents(buf: Buffer): Record<string, unknown>[] {
+function* zstdFramesByMagic(buf: Buffer): Generator<Buffer, void, undefined> {
   const offsets: number[] = []
-  for (let i = 0; i + 4 <= buf.length; i++) {
-    if (buf.readUInt32LE(i) === ZSTD_MAGIC) offsets.push(i)
+  let from = 0
+  for (;;) {
+    const at = buf.indexOf(ZSTD_MAGIC_BYTES, from)
+    if (at < 0) break
+    offsets.push(at)
+    from = at + 1
   }
   if (offsets.length === 0) throw new Error('no zstd frame found')
-  return offsets.flatMap((start, i) => {
+  for (let i = 0; i < offsets.length; i++) {
+    const start = offsets[i]!
     const end = i + 1 < offsets.length ? offsets[i + 1]! : buf.length
-    const text = zstdDecompressSync(buf.subarray(start, end)).toString('utf8')
-    return text
-      .split('\n')
-      .filter((line) => line.length > 0)
-      .map((line) => {
-        const parsed: unknown = JSON.parse(line)
+    yield buf.subarray(start, end)
+  }
+}
+
+function decodeEvents(buf: Buffer): Record<string, unknown>[] {
+  const events: Record<string, unknown>[] = []
+  for (const frame of zstdFramesByMagic(buf)) {
+    const text = zstdDecompressSync(frame).toString('utf8')
+    let start = 0
+    for (;;) {
+      const newline = text.indexOf('\n', start)
+      const end = newline === -1 ? text.length : newline
+      if (end > start) {
+        const parsed: unknown = JSON.parse(text.slice(start, end))
         if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
           throw new Error('session log line is not an event envelope')
         }
-        return parsed as Record<string, unknown>
-      })
-  })
+        events.push(parsed as Record<string, unknown>)
+      }
+      if (newline === -1) break
+      start = newline + 1
+    }
+  }
+  return events
 }
 
 /**
@@ -1288,7 +1293,8 @@ export function readSessionTitleFromLog(
   try {
     const file = findSessionLogFile(sessionId)
     if (file === undefined) return undefined
-    const events = decodeEvents(readFileSync(file))
+    const buf = readFileSync(file)
+    const events = decodeEvents(buf)
     let titled: string | undefined
     let firstUser: string | undefined
     let hasUserMessage = false
@@ -1377,7 +1383,8 @@ export function appendSessionTitle(sessionId: string, title: string): 'appended'
   try {
     const file = findSessionLogFile(sessionId)
     if (file === undefined) return 'unavailable'
-    const events = decodeEvents(readFileSync(file))
+    const buf = readFileSync(file)
+    const events = decodeEvents(buf)
     let maxSeq = -1
     for (const event of events) {
       const seq = event['seq']

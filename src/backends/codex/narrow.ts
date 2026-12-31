@@ -21,7 +21,9 @@ export const num = (value: unknown): number | undefined => typeof value === 'num
 
 export const bool = (value: unknown): boolean | undefined => typeof value === 'boolean' ? value : undefined
 
-export const arr = (value: unknown): readonly unknown[] => Array.isArray(value) ? value : []
+const EMPTY: readonly unknown[] = Object.freeze([])
+
+export const arr = (value: unknown): readonly unknown[] => Array.isArray(value) ? value : EMPTY
 
 /** The string members of an array value. */
 export const strings = (value: unknown): readonly string[] => arr(value).filter((item): item is string => typeof item === 'string')

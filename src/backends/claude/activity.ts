@@ -38,6 +38,53 @@ const DETAIL_KEYS = ['file_path', 'command', 'pattern', 'url', 'path'] as const
 /** The longest detail fragment kept (mirrors the plugin's detail limit). */
 const DETAIL_CHARS = 60
 
+function isJsWhitespace(unit: number): boolean {
+  return unit === 0x09 || unit === 0x0a || unit === 0x0b || unit === 0x0c || unit === 0x0d
+    || unit === 0x20 || unit === 0xa0 || unit === 0x1680
+    || (unit >= 0x2000 && unit <= 0x200a) || unit === 0x2028 || unit === 0x2029
+    || unit === 0x202f || unit === 0x205f || unit === 0x3000 || unit === 0xfeff
+}
+
+/** Flatten runs of tab/CR/LF to one space, JS-trim, and cap to DETAIL_CHARS
+ *  units; stop scanning once the trimmed result must be truncated. */
+function detailFragment(value: string): string {
+  let index = 0
+  while (index < value.length && isJsWhitespace(value.charCodeAt(index))) index += 1
+  if (index >= value.length) return ''
+  let out = ''
+  let lastNonWhitespace = 0
+  let inLineBreak = false
+  for (; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code === 0x09 || code === 0x0a || code === 0x0d) {
+      if (inLineBreak) continue
+      inLineBreak = true
+      out += ' '
+      if (out.length > DETAIL_CHARS) {
+        for (let rest = index + 1; rest < value.length; rest += 1) {
+          if (!isJsWhitespace(value.charCodeAt(rest))) return `${out.slice(0, DETAIL_CHARS)}…`
+        }
+        return out.slice(0, lastNonWhitespace)
+      }
+      continue
+    }
+    inLineBreak = false
+    out += value[index]!
+    if (!isJsWhitespace(code)) {
+      lastNonWhitespace = out.length
+      if (out.length > DETAIL_CHARS) return `${out.slice(0, DETAIL_CHARS)}…`
+      continue
+    }
+    if (out.length > DETAIL_CHARS) {
+      for (let rest = index + 1; rest < value.length; rest += 1) {
+        if (!isJsWhitespace(value.charCodeAt(rest))) return `${out.slice(0, DETAIL_CHARS)}…`
+      }
+      return out.slice(0, lastNonWhitespace)
+    }
+  }
+  return out.slice(0, lastNonWhitespace)
+}
+
 /**
  * The input's most DSH-like short field: the first string among
  * file_path / command / pattern / url / path, clipped. Undefined when the
@@ -49,9 +96,9 @@ export function activityDetail(input: unknown): string | undefined {
   for (const key of DETAIL_KEYS) {
     const value = record[key]
     if (typeof value !== 'string' || value === '') continue
-    const flat = value.replace(/[\t\r\n]+/gu, ' ').trim()
+    const flat = value.length <= 512 ? value.replace(/[\t\r\n]+/gu, ' ').trim() : detailFragment(value)
     if (flat === '') continue
-    return flat.length <= DETAIL_CHARS ? flat : flat.slice(0, DETAIL_CHARS) + '…'
+    return flat.length <= DETAIL_CHARS ? flat : `${flat.slice(0, DETAIL_CHARS)}…`
   }
   return undefined
 }
@@ -73,6 +120,20 @@ export function createClaudeActivityPublisher(options: { now?: () => number } = 
   const now = options.now ?? Date.now
   const listeners = new Set<(view: WorkingActivityView) => void>()
   let current: WorkingActivityView | undefined
+  let textLocale: ReturnType<typeof claudeLocale> | undefined
+  let texts: { readonly thinking: string; readonly waiting: string; readonly done: string } | undefined
+  const localized = (): { readonly thinking: string; readonly waiting: string; readonly done: string } => {
+    const locale = claudeLocale()
+    if (texts === undefined || locale !== textLocale) {
+      textLocale = locale
+      texts = {
+        thinking: claudeText('claude-activity-thinking'),
+        waiting: claudeText('claude-activity-waiting'),
+        done: claudeText('claude-activity-done'),
+      }
+    }
+    return texts
+  }
 
   const view = (
     phase: WorkingActivityView['phase'],
@@ -94,41 +155,48 @@ export function createClaudeActivityPublisher(options: { now?: () => number } = 
 
   return {
     fold(state, waiting) {
-      let next: WorkingActivityView | undefined
+      let phase: WorkingActivityView['phase']
+      let line: string
+      let label: string | undefined
+      let detail: string | undefined
+      let phrase: string | undefined
       if (state.turnOpen) {
         const openTool = state.openTool
-        const detail = openTool === undefined ? undefined : activityDetail(openTool.input)
+        const toolDetail = openTool === undefined ? undefined : activityDetail(openTool.input)
         if (waiting) {
-          next = view('waiting', claudeText('claude-activity-waiting'), {
-            ...(openTool === undefined ? {} : { label: openTool.name, ...(detail === undefined ? {} : { detail }) }),
-            toolCount: state.toolCount,
-          })
+          phase = 'waiting'
+          line = localized().waiting
+          label = openTool?.name
+          detail = toolDetail
         } else if (openTool !== undefined) {
-          next = view('tool', detail === undefined ? openTool.name : openTool.name + ' ' + detail, {
-            label: openTool.name,
-            ...(detail === undefined ? {} : { detail }),
-            toolCount: state.toolCount,
-          })
+          phase = 'tool'
+          line = toolDetail === undefined ? openTool.name : openTool.name + ' ' + toolDetail
+          label = openTool.name
+          detail = toolDetail
         } else {
-          const phrase = state.narration ?? state.activeForm
-          next = view('thinking', phrase ?? claudeText('claude-activity-thinking'), {
-            ...(phrase === undefined ? {} : { phrase }),
-            toolCount: state.toolCount,
-          })
+          phrase = state.narration ?? state.activeForm
+          phase = 'thinking'
+          line = phrase ?? localized().thinking
         }
       } else if (current !== undefined) {
         // The turn closed: park on the done card (kept until the next turn,
         // like the plugin — the status line shows it while the session idles).
-        next = view('done', state.toolCount > 0 ? claudeText('claude-activity-done-tools', { count: state.toolCount }) : claudeText('claude-activity-done'), { toolCount: state.toolCount })
-      }
-      if (next === undefined) return undefined
-      if (current !== undefined && current.phase === next.phase && current.line === next.line) {
+        phase = 'done'
+        line = state.toolCount > 0 ? claudeText('claude-activity-done-tools', { count: state.toolCount }) : localized().done
+      } else return undefined
+      if (current !== undefined && current.phase === phase && current.line === line) {
         // No visible change: a toolCount-only drift rides the next real one.
         return undefined
       }
+      const next = view(phase, line, {
+        ...(label === undefined ? {} : { label }),
+        ...(detail === undefined ? {} : { detail }),
+        ...(phrase === undefined ? {} : { phrase }),
+        toolCount: state.toolCount,
+      })
       current = {
         ...next,
-        phaseStartedAt: current !== undefined && current.phase === next.phase ? current.phaseStartedAt : now(),
+        phaseStartedAt: current !== undefined && current.phase === phase ? current.phaseStartedAt : now(),
         turnStartedAt: state.turnStartedAt,
         updatedAt: now(),
       }

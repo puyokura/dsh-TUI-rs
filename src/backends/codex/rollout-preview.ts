@@ -10,15 +10,15 @@ import { fileURLToPath } from 'node:url'
 import { createZstdDecompress } from 'node:zlib'
 import type { SessionPreview } from '../../agent/backend.js'
 import { sessionPreview } from '../../agent/session-preview.js'
-import { parseJsonl } from '../shared/jsonl.js'
+import { parseJsonl, scanJsonl } from '../shared/jsonl.js'
 import { arr, num, rec, str, text, type Rec } from './narrow.js'
 import { createItemContext } from './translate/items.js'
 import { replayTurns } from './translate/replay.js'
-import { codexTurnsFromRust } from './rollout-rust.js'
 
 interface Item { type: string; id: string; [key: string]: unknown }
 interface Turn {
   id: string; status: string; items: Item[]; explicit: boolean; compacted: boolean
+  itemIndex?: Map<string, number>
   startedAt?: number; completedAt?: number; error?: unknown
 }
 
@@ -144,37 +144,54 @@ function canonicalItem(raw: Rec): Item | undefined {
 
 /** Materialize whole turns before applying the output window: legacy item-N
  * counters and implicit rollout-N turn IDs depend on the complete prefix. */
-function turnsOf(rows: readonly Rec[], mode: 'legacy' | 'paginated'): Turn[] | undefined {
+function createTurnsBuilder(mode: 'legacy' | 'paginated') {
   const turns: Turn[] = []
   let current: Turn | undefined, counter = 1, ordinal = 0
-  const finish = (): void => {
+  const finishTurn = (): void => {
     if (current !== undefined && (current.items.length > 0 || current.explicit || current.compacted)) turns.push(current)
     current = undefined
   }
   const ensure = (): Turn => current ??= { id: `rollout-${ordinal}`, status: 'completed', items: [], explicit: false, compacted: false }
   const find = (id: string | undefined): Turn | undefined => id === undefined ? ensure() : current?.id === id ? current : turns.find(turn => turn.id === id)
   const next = (): string => `item-${counter++}`
+  const pushItem = (turn: Turn, item: Item): void => {
+    if (turn.itemIndex !== undefined && !turn.itemIndex.has(item.id)) turn.itemIndex.set(item.id, turn.items.length)
+    turn.items.push(item)
+  }
   const upsert = (item: Item, turnId?: string): void => {
     const turn = find(turnId)
     if (turn === undefined) return // The native builder drops an unknown turn-scoped item.
-    const at = turn.items.findIndex(old => old.id === item.id)
-    if (at < 0) turn.items.push(item); else turn.items[at] = item
+    if (turn.itemIndex === undefined) {
+      const index = new Map<string, number>()
+      for (let at = 0; at < turn.items.length; at += 1) {
+        const id = turn.items[at]!.id
+        if (!index.has(id)) index.set(id, at)
+      }
+      turn.itemIndex = index
+    }
+    const at = turn.itemIndex.get(item.id)
+    if (at === undefined) {
+      turn.itemIndex.set(item.id, turn.items.length)
+      turn.items.push(item)
+    } else {
+      turn.items[at] = item
+    }
   }
-  for (const row of rows) {
+  const push = (row: Rec): boolean => {
     const payload = rec(row.payload)
-    if (payload === undefined) return undefined
+    if (payload === undefined) return false
     if (row.type === 'compacted') ensure().compacted = true
     else if (row.type === 'response_item') {
       // Ordinary model messages are not legacy display facts. Hook prompts
       // are, and their XML-derived identity is outside this reader's subset.
       if (payload.type === 'message' && payload.role === 'user'
-        && arr(payload.content).some(part => str(rec(part)?.text)?.includes('hook_prompt'))) return undefined
+        && arr(payload.content).some(part => str(rec(part)?.text)?.includes('hook_prompt'))) return false
     } else if (row.type === 'event_msg') {
       const type = str(payload.type)
       if (type === 'task_started' || type === 'turn_started') {
         const id = text(payload.turn_id)
-        if (id === undefined) return undefined
-        finish(); current = { id, status: 'inProgress', startedAt: num(payload.started_at), items: [], explicit: true, compacted: false }
+        if (id === undefined) return false
+        finishTurn(); current = { id, status: 'inProgress', startedAt: num(payload.started_at), items: [], explicit: true, compacted: false }
       } else if (type === 'task_complete' || type === 'turn_complete' || type === 'turn_aborted') {
         const id = text(payload.turn_id)
         const matched = id === undefined ? undefined : find(id)
@@ -183,70 +200,75 @@ function turnsOf(rows: readonly Rec[], mode: 'legacy' | 'paginated'): Turn[] | u
           target.status = type === 'turn_aborted' ? 'interrupted' : payload.error != null ? 'failed'
             : target.status === 'inProgress' || target.status === 'completed' ? 'completed' : target.status
           target.error = payload.error; target.completedAt = num(payload.completed_at)
-          if (target === current) finish()
+          if (target === current) finishTurn()
         }
       } else if (type === 'thread_rolled_back') {
         const count = num(payload.num_turns)
-        if (count === undefined || !Number.isSafeInteger(count) || count < 0) return undefined
-        finish(); turns.splice(Math.max(0, turns.length - count)); counter = 1 + turns.reduce((total, turn) => total + turn.items.length, 0)
+        if (count === undefined || !Number.isSafeInteger(count) || count < 0) return false
+        finishTurn(); turns.splice(Math.max(0, turns.length - count)); counter = 1 + turns.reduce((total, turn) => total + turn.items.length, 0)
       } else if (type === 'user_message' || type === 'agent_message' || type === 'agent_reasoning' || type === 'agent_reasoning_raw_content' || type === 'context_compacted') {
         if (mode === 'legacy') {
           if (type === 'user_message') {
             const message = str(payload.message)
-            if (message === undefined || arr(payload.image_order).length > 0 || arr(payload.file_ids).length > 0 || arr(payload.audio).length > 0) return undefined
-            if (current !== undefined && !current.explicit && !(current.compacted && current.items.length === 0)) finish()
+            if (message === undefined || arr(payload.image_order).length > 0 || arr(payload.file_ids).length > 0 || arr(payload.audio).length > 0) return false
+            if (current !== undefined && !current.explicit && !(current.compacted && current.items.length === 0)) finishTurn()
             const content: unknown[] = message.trim() === '' ? [] : [{ type: 'text', text: message, text_elements: arr(payload.text_elements) }]
-            content.push(...arr(payload.images).map(url => ({ type: 'image', url })), ...arr(payload.local_images).map(path => ({ type: 'localImage', path })))
-            ensure().items.push({ type: 'userMessage', id: next(), clientId: str(payload.client_id), content })
+            for (const url of arr(payload.images)) content.push({ type: 'image', url })
+            for (const path of arr(payload.local_images)) content.push({ type: 'localImage', path })
+            pushItem(ensure(), { type: 'userMessage', id: next(), clientId: str(payload.client_id), content })
           } else if (type === 'agent_message') {
             const message = str(payload.message)
-            if (message === undefined) return undefined
+            if (message === undefined) return false
             if (message !== '') {
               const id = next() // A moderation ID replaces the value, not the counter increment.
-              ensure().items.push({ type: 'agentMessage', id: text(rec(payload.moderation)?.item_id) ?? id, text: message, phase: payload.phase })
+              pushItem(ensure(), { type: 'agentMessage', id: text(rec(payload.moderation)?.item_id) ?? id, text: message, phase: payload.phase })
             }
-          } else if (type === 'context_compacted') ensure().items.push({ type: 'contextCompaction', id: next() })
+          } else if (type === 'context_compacted') pushItem(ensure(), { type: 'contextCompaction', id: next() })
           else {
             const value = str(payload.text)
-            if (value === undefined) return undefined
+            if (value === undefined) return false
             if (value !== '') {
               const turn = ensure(), last = turn.items.at(-1)
               const field = type === 'agent_reasoning' ? 'summary' : 'content'
               if (last?.type === 'reasoning') last[field] = [...arr(last[field]), value]
-              else turn.items.push({ type: 'reasoning', id: next(), summary: [], content: [], [field]: [value] })
+              else pushItem(turn, { type: 'reasoning', id: next(), summary: [], content: [], [field]: [value] })
             }
           }
         }
       } else if (type === 'exec_command_begin' || type === 'exec_command_end') {
         const id = text(payload.call_id), status = type === 'exec_command_begin' ? 'inProgress' : statusOf(payload.status)
-        if (id === undefined || status === undefined) return undefined
+        if (id === undefined || status === undefined) return false
         const item = commandItem(payload, id, status)
-        if (item === undefined) return undefined
+        if (item === undefined) return false
         upsert(item, text(payload.turn_id))
       } else if (type === 'item_started' || type === 'item_completed') {
         const raw = rec(payload.item), turnId = text(payload.turn_id)
-        if (raw === undefined || turnId === undefined) return undefined
+        if (raw === undefined || turnId === undefined) return false
         const kind = str(raw.type)
         if (!(idless.has(kind ?? '') && (mode === 'legacy' || type === 'item_started'))) {
           const item = canonicalItem(raw)
-          if (item === undefined) return undefined
+          if (item === undefined) return false
           if (!((item.type === 'agentMessage' || item.type === 'plan') && item.text === '')) upsert(item, turnId)
         }
-      } else if (type === undefined || !passiveEvents.has(type)) return undefined
-    } else if (!passiveRows.has(str(row.type) ?? '')) return undefined
+      } else if (type === undefined || !passiveEvents.has(type)) return false
+    } else if (!passiveRows.has(str(row.type) ?? '')) return false
     ordinal += 1
+    return true
   }
-  // The native implicit Completed default is not a recorded terminal fact.
-  // Terminal events already finish their current turn; a remaining implicit
-  // EOF cannot safely be presented as completed, even when it is text-only.
-  if (current?.explicit === false) return undefined
-  finish() // Explicit inProgress turns stay inProgress, including a partial tool tail.
-  // Check after late command ends and rollback have updated retained turns.
-  // Replay shares one context and can only keep the last turn open.
-  if (turns.some((turn, index) => turn.status === 'inProgress' && index < turns.length - 1)) return undefined
-  // A closed turn is not evidence that each tool has a recorded settlement.
-  if (turns.some(turn => turn.status !== 'inProgress' && turn.items.some(item => item.status === 'inProgress'))) return undefined
-  return turns
+  const finish = (): Turn[] | undefined => {
+    // The native implicit Completed default is not a recorded terminal fact.
+    // Terminal events already finish their current turn; a remaining implicit
+    // EOF cannot safely be presented as completed, even when it is text-only.
+    if (current?.explicit === false) return undefined
+    finishTurn() // Explicit inProgress turns stay inProgress, including a partial tool tail.
+    // Check after late command ends and rollback have updated retained turns.
+    // Replay shares one context and can only keep the last turn open.
+    if (turns.some((turn, index) => turn.status === 'inProgress' && index < turns.length - 1)) return undefined
+    // A closed turn is not evidence that each tool has a recorded settlement.
+    if (turns.some(turn => turn.status !== 'inProgress' && turn.items.some(item => item.status === 'inProgress'))) return undefined
+    return turns
+  }
+  return { push, finish }
 }
 
 export async function codexRolloutPreview(sessionId: string, limit: number, home = process.env.CODEX_HOME || join(homedir(), '.codex')): Promise<SessionPreview | undefined> {
@@ -264,17 +286,31 @@ export async function codexRolloutPreview(sessionId: string, limit: number, home
   if (selected === undefined) return undefined
   const raw = await readText(selected)
   if (raw === undefined) return undefined
-  const projected = codexTurnsFromRust(raw, sessionId)
-  if (projected !== undefined) {
-    if (projected === null) return undefined
-    return sessionPreview(replayTurns(projected.turns, createItemContext({ cwd: projected.cwd })), limit, false)
-  }
-  const parsed = parseJsonl(raw)
-  const meta = rec(parsed.records[0]?.payload)
-  if (parsed.badLines > 0 || parsed.records[0]?.type !== 'session_meta' || meta?.id !== sessionId
-    || meta.history_base != null || meta.forked_from_id != null || meta.subagent_history_start_ordinal != null) return undefined
-  const mode = meta.history_mode ?? 'legacy', cwd = str(meta.cwd)
-  if ((mode !== 'legacy' && mode !== 'paginated') || cwd === undefined) return undefined
-  const turns = turnsOf(parsed.records, mode)
+  let builder: ReturnType<typeof createTurnsBuilder> | undefined
+  let seenFirst = false
+  let invalid = false
+  let cwd: string | undefined
+  const badLines = scanJsonl(raw, row => {
+    if (invalid) return
+    if (!seenFirst) {
+      seenFirst = true
+      const meta = rec(row.payload)
+      if (row.type !== 'session_meta' || meta?.id !== sessionId
+        || meta.history_base != null || meta.forked_from_id != null || meta.subagent_history_start_ordinal != null) {
+        invalid = true
+        return
+      }
+      const mode = meta.history_mode ?? 'legacy'
+      cwd = str(meta.cwd)
+      if ((mode !== 'legacy' && mode !== 'paginated') || cwd === undefined) {
+        invalid = true
+        return
+      }
+      builder = createTurnsBuilder(mode)
+    }
+    if (!builder!.push(row)) invalid = true
+  })
+  if (invalid || badLines > 0 || builder === undefined || cwd === undefined) return undefined
+  const turns = builder.finish()
   return turns === undefined ? undefined : sessionPreview(replayTurns(turns, createItemContext({ cwd })), limit, false)
 }

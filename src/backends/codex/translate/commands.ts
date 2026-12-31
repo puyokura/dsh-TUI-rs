@@ -4,7 +4,7 @@
  * whose every parsed action only reads, searches or lists files renders as
  * that, not as a terminal (D12).
  */
-import { arr, rec, str } from '../narrow.js'
+import { arr, rec, str, type Rec } from '../narrow.js'
 
 /** `bash -lc '…'` at any path (`/bin/bash`, `/opt/homebrew/bin/bash`, a
  *  bare `bash`), also `sh`/`zsh`/`dash`/`ksh` and any `-c` flag cluster. */
@@ -22,14 +22,21 @@ function unquote(script: string): string | undefined {
   const trimmed = script.trim()
   if (trimmed.length >= 2 && trimmed.startsWith('\'') && trimmed.endsWith('\'')) {
     // POSIX single quotes: `'"'"'` / `'\''` spell a literal quote inside.
-    const inner = trimmed.slice(1, -1).replaceAll('\'"\'"\'', '\u0000').replaceAll('\'\\\'\'', '\u0000')
+    let inner = trimmed.slice(1, -1)
+    if (inner.indexOf('\'') === -1) {
+      return inner.indexOf('\u0000') === -1 ? inner : inner.replaceAll('\u0000', '\'')
+    }
+    inner = inner.replaceAll('\'"\'"\'', '\u0000').replaceAll('\'\\\'\'', '\u0000')
     return inner.includes('\'') ? undefined : inner.replaceAll('\u0000', '\'')
   }
   if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
     const inner = trimmed.slice(1, -1)
+    if (inner.indexOf('\\') === -1) {
+      return inner.indexOf('"') === -1 ? inner : undefined
+    }
     return /(?<!\\)"/u.test(inner) ? undefined : inner.replace(/\\(["\\$`])/gu, '$1')
   }
-  return /['"]/u.test(trimmed) ? undefined : trimmed
+  return trimmed.includes('\'') || trimmed.includes('"') ? undefined : trimmed
 }
 
 /**
@@ -39,11 +46,43 @@ function unquote(script: string): string | undefined {
  * exactly what will run.
  */
 export function unwrapShell(command: string): string | undefined {
-  const posix = POSIX_WRAPPER.exec(command.trim())
-  if (posix !== null) return unquote(posix[1]!)
-  const powershell = POWERSHELL_WRAPPER.exec(command.trim())
-  if (powershell !== null) return unquote(powershell[1]!)
+  const trimmed = command.trim()
+  const firstSpace = trimmed.search(/\s/)
+  if (firstSpace === -1) return undefined
+  const token = trimmed.slice(0, firstSpace)
+  if (isPosixShellToken(token)) {
+    const posix = POSIX_WRAPPER.exec(trimmed)
+    if (posix !== null) return unquote(posix[1]!)
+  }
+  if (couldBePowerShellWrapper(trimmed, token)) {
+    const powershell = POWERSHELL_WRAPPER.exec(trimmed)
+    if (powershell !== null) return unquote(powershell[1]!)
+  }
   return undefined
+}
+
+const POSIX_SHELL_NAMES = ['sh', 'bash', 'zsh', 'dash', 'ksh'] as const
+
+function isPosixShellToken(token: string): boolean {
+  if ((POSIX_SHELL_NAMES as readonly string[]).includes(token)) return true
+  for (const name of POSIX_SHELL_NAMES) {
+    if (token.length > name.length && token.endsWith(`/${name}`)) return true
+  }
+  return false
+}
+
+function endsWithPowerShellName(value: string): boolean {
+  const tail = value.slice(-14).toLowerCase()
+  return tail.endsWith('powershell') || tail.endsWith('powershell.exe')
+    || tail.endsWith('pwsh') || tail.endsWith('pwsh.exe')
+}
+
+function couldBePowerShellWrapper(trimmed: string, token: string): boolean {
+  if (trimmed.charCodeAt(0) === 0x22) {
+    const close = trimmed.indexOf('"', 1)
+    if (close !== -1 && endsWithPowerShellName(trimmed.slice(1, close))) return true
+  }
+  return endsWithPowerShellName(token)
 }
 
 /** A card title's command: the unwrapped script, else (one parsed action)
@@ -61,9 +100,9 @@ export function unwrapCommand(command: string, actions: unknown = []): string {
 
 /** A one-line title: the first line, `…` when more follow. */
 export function commandTitle(command: string): string {
-  const lines = command.split('\n')
-  const first = lines[0]!.trimEnd()
-  return lines.length > 1 ? `${first} …` : first
+  const newline = command.indexOf('\n')
+  if (newline === -1) return command.trimEnd()
+  return `${command.slice(0, newline).trimEnd()} …`
 }
 
 /** What a command does, from its parsed actions. */
@@ -76,25 +115,30 @@ export type CommandKind =
 /** Classify by `commandActions`: only a uniform read/search/list command
  *  is not a terminal. */
 export function classifyCommand(actions: unknown): CommandKind {
-  const list = arr(actions).flatMap(action => {
+  const list: Rec[] = []
+  for (const action of arr(actions)) {
     const value = rec(action)
-    return value === undefined ? [] : [value]
-  })
+    if (value !== undefined) list.push(value)
+  }
   if (list.length === 0) return { kind: 'exec' }
-  const types = new Set(list.map(action => str(action.type)))
-  if (types.size !== 1) return { kind: 'exec' }
-  switch ([...types][0]) {
+  const type = str(list[0]!.type)
+  for (let index = 1; index < list.length; index += 1) {
+    if (str(list[index]!.type) !== type) return { kind: 'exec' }
+  }
+  switch (type) {
     case 'read': {
-      const paths = list.flatMap(action => {
+      const paths: string[] = []
+      for (const action of list) {
         const path = str(action.path) ?? str(action.name)
-        return path === undefined || path === '' ? [] : [path]
-      })
+        if (path !== undefined && path !== '') paths.push(path)
+      }
       return paths.length === 0 ? { kind: 'exec' } : { kind: 'read', paths }
     }
     case 'search': {
       if (list.length !== 1) return { kind: 'exec' }
-      const query = str(list[0]!.query)
-      const path = str(list[0]!.path)
+      const action = list[0]!
+      const query = str(action.query)
+      const path = str(action.path)
       return { kind: 'search', ...(query === undefined || query === '' ? {} : { query }), ...(path === undefined || path === '' ? {} : { path }) }
     }
     case 'listFiles': {

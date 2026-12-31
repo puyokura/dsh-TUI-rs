@@ -21,14 +21,14 @@
  * item id for another client's message); its `anchor` is the item id, the
  * native fork/rewind anchor, and each anchor maps to its turn id.
  */
-import type { AgentEvent, AgentEventOf, ContentBlockView, TurnEndReason, UsageDelta } from '../../../agent/events.js'
+import type { AgentEvent, AgentEventOf, ContentBlockView, ImageRef, TurnEndReason, UsageDelta } from '../../../agent/events.js'
 import { codexText } from '../text.js'
 import { arr, rec, str, type Rec } from '../narrow.js'
 import { failureHint } from './notices.js'
 import { TOOL_ITEM_TYPES, toolCallOf, toolResultOf, type ResultWords } from './presentation.js'
 import { addUsage } from './usage.js'
 import { displayQuestionReply, parseQuestionReply } from './question-reply.js'
-import { itemImages, transcriptImages, dataUrlImageFacade } from '../session/images.js'
+import { itemImages, dataUrlImageFacade, pathImageFacade } from '../session/images.js'
 
 /** The attempt (one model reply) being assembled. */
 export interface OpenAttempt {
@@ -41,11 +41,11 @@ export interface OpenAttempt {
   /** Text streamed so far: what an interrupted reply settles with when its
    *  item never completed. */
   streamedText: string
-  /** Items whose raw reasoning stream is shown (no summary was streamed). */
-  readonly rawReasoning: Set<string>
   /** Items whose summary streamed (their raw text stream stays hidden). */
-  readonly summarized: Set<string>
+  summarized?: Set<string>
 }
+
+type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
 /** A tool item that started and has not completed. */
 export interface OpenTool {
@@ -80,6 +80,10 @@ export interface ItemContext {
   readonly openTools: Map<string, OpenTool>
   /** User-message anchor → native turn id (fork / rewind). */
   readonly anchorTurns: Map<string, string>
+  /** Insertion-ordered anchor keys for bounded eviction (grows to MAX_ANCHORS). */
+  readonly anchorOrder: string[]
+  /** Next slot in the anchor ring. */
+  anchorOrderPos: number
   /** A `/compact` this session asked for is running (manual trigger). */
   compactRequested: boolean
   /** A compaction item ran in the open turn. */
@@ -113,6 +117,8 @@ export function createItemContext(options: ItemContextOptions): ItemContext {
     attempt: undefined,
     openTools: new Map(),
     anchorTurns: new Map(),
+    anchorOrder: [],
+    anchorOrderPos: 0,
     compactRequested: false,
     compactionSeen: false,
     turnUsage: undefined,
@@ -129,7 +135,9 @@ export function openTurn(ctx: ItemContext, out: AgentEvent[], origin: AgentEvent
   ctx.stepOpen = false
   ctx.turnUsage = undefined
   ctx.compactionSeen = false
-  out.push({ type: 'turn.start', turn: ctx.turn, origin, time, ...(userMessageId === undefined ? {} : { userMessageId }) })
+  const event: Mutable<AgentEventOf<'turn.start'>> = { type: 'turn.start', turn: ctx.turn, origin, time }
+  if (userMessageId !== undefined) event.userMessageId = userMessageId
+  out.push(event)
 }
 
 export function closeStep(ctx: ItemContext, out: AgentEvent[]): void {
@@ -154,8 +162,11 @@ export function ensureAttempt(ctx: ItemContext, out: AgentEvent[], firstTokenTim
   ctx.stepOpen = true
   out.push({ type: 'step.start', turn: ctx.turn, step: ctx.step })
   const id = `${ctx.turnId === '' ? `turn-${ctx.turn}` : ctx.turnId}#${ctx.step}`
-  out.push({ type: 'assistant.attempt.start', attemptId: id, turn: ctx.turn, step: ctx.step, ...(ctx.model === '' ? {} : { model: ctx.model }), ...(firstTokenTime === undefined ? {} : { firstTokenTime }) })
-  ctx.attempt = { id, step: ctx.step, reasoning: '', text: '', streamedReasoning: '', streamedText: '', rawReasoning: new Set(), summarized: new Set() }
+  const start: Mutable<AgentEventOf<'assistant.attempt.start'>> = { type: 'assistant.attempt.start', attemptId: id, turn: ctx.turn, step: ctx.step }
+  if (ctx.model !== '') start.model = ctx.model
+  if (firstTokenTime !== undefined) start.firstTokenTime = firstTokenTime
+  out.push(start)
+  ctx.attempt = { id, step: ctx.step, reasoning: '', text: '', streamedReasoning: '', streamedText: '' }
   return ctx.attempt
 }
 
@@ -171,7 +182,7 @@ export function settleAttempt(ctx: ItemContext, out: AgentEvent[], time: number,
   const blocks: ContentBlockView[] = []
   if (reasoning !== '') blocks.push({ type: 'reasoning', text: reasoning })
   if (replyText !== '') blocks.push({ type: 'text', text: replyText })
-  out.push({
+  const message: Mutable<AgentEventOf<'assistant.message'>> = {
     type: 'assistant.message',
     seq: ctx.nextSeq(),
     anchor: open.id,
@@ -179,11 +190,12 @@ export function settleAttempt(ctx: ItemContext, out: AgentEvent[], time: number,
     step: open.step,
     attemptId: open.id,
     time,
-    ...(ctx.model === '' ? {} : { model: ctx.model }),
     blocks,
-    ...(interrupted ? { interrupted: true as const } : {}),
     canonical: true,
-  })
+  }
+  if (ctx.model !== '') message.model = ctx.model
+  if (interrupted) message.interrupted = true
+  out.push(message)
   out.push({ type: 'assistant.attempt.end', attemptId: open.id, outcome: 'committed' })
 }
 
@@ -202,7 +214,9 @@ export function closeTurn(ctx: ItemContext, out: AgentEvent[], reason: TurnEndRe
   ctx.openTools.clear()
   closeStep(ctx, out)
   ctx.turnOpen = false
-  out.push({ type: 'turn.end', turn: ctx.turn, reason, time, ...(ctx.turnUsage === undefined ? {} : { usage: ctx.turnUsage }) })
+  const end: Mutable<AgentEventOf<'turn.end'>> = { type: 'turn.end', turn: ctx.turn, reason, time }
+  if (ctx.turnUsage !== undefined) end.usage = ctx.turnUsage
+  out.push(end)
   ctx.turnUsage = undefined
   ctx.compactRequested = false
   const hint = failureHint(reason)
@@ -228,15 +242,24 @@ export function reportUsage(ctx: ItemContext, out: AgentEvent[], usage: UsageDel
   const turn = attribution?.turn ?? ctx.turn
   const stale = attribution?.stale === true || turn !== ctx.turn
   if (!stale && ctx.turnOpen) ctx.turnUsage = addUsage(ctx.turnUsage, usage)
-  out.push({ type: 'usage', seq: ctx.nextSeq(), turn, step: stale ? 1 : Math.max(1, ctx.step), usage, time, ...(ctx.model === '' ? {} : { model: ctx.model }) })
+  const event: Mutable<AgentEventOf<'usage'>> = { type: 'usage', seq: ctx.nextSeq(), turn, step: stale ? 1 : Math.max(1, ctx.step), usage, time }
+  if (ctx.model !== '') event.model = ctx.model
+  out.push(event)
 }
 
-/** The user-facing text and the model-facing blocks of a user message. */
-function userContent(content: unknown): { readonly text: string; readonly blocks: readonly ContentBlockView[] } {
+/** The user-facing text, model-facing blocks and images of a user message. */
+function userContent(content: unknown, id: string, cwd: string): {
+  readonly text: string
+  readonly blocks: readonly ContentBlockView[]
+  readonly images: readonly ImageRef[]
+} {
   const blocks: ContentBlockView[] = []
   const texts: string[] = []
   const references: string[] = []
-  for (const raw of arr(content)) {
+  const images: ImageRef[] = []
+  const entries = arr(content)
+  for (let index = 0; index < entries.length; index += 1) {
+    const raw = entries[index]
     const input = rec(raw)
     const type = str(input?.type)
     if (input === undefined || type === undefined) continue
@@ -256,6 +279,19 @@ function userContent(content: unknown): { readonly text: string; readonly blocks
         references.push(`$${str(input.name) ?? ''}`)
         blocks.push({ type: 'skill' })
         break
+      case 'image': {
+        const url = str(input.url)
+        const image = url === undefined ? undefined : dataUrlImageFacade(`${id}#${index}`, url)
+        if (image !== undefined) images.push(image)
+        blocks.push({ type })
+        break
+      }
+      case 'localImage': {
+        const path = str(input.path)
+        if (path !== undefined) images.push(pathImageFacade(`${id}#${index}`, path, cwd))
+        blocks.push({ type })
+        break
+      }
       default:
         blocks.push({ type })
         break
@@ -263,7 +299,7 @@ function userContent(content: unknown): { readonly text: string; readonly blocks
   }
   // The first text input is what the user typed; later ones are what the
   // channel attached (expanded mentions, selections).
-  return { text: texts[0] ?? references.join(' '), blocks }
+  return { text: texts[0] ?? references.join(' '), blocks, images }
 }
 
 /** The origin a turn's first item gives it. */
@@ -276,13 +312,27 @@ function originOf(item: Rec): AgentEventOf<'turn.start'>['origin'] {
 
 /** Forget the oldest anchors beyond the bound. */
 function rememberAnchor(ctx: ItemContext, anchor: string): void {
-  ctx.anchorTurns.set(anchor, ctx.turnId)
-  if (ctx.anchorTurns.size > MAX_ANCHORS) ctx.anchorTurns.delete(ctx.anchorTurns.keys().next().value!)
+  const map = ctx.anchorTurns
+  const order = ctx.anchorOrder
+  if (map.size === 0 && order.length > 0) {
+    order.length = 0
+    ctx.anchorOrderPos = 0
+  }
+  if (!map.has(anchor)) {
+    if (order.length < MAX_ANCHORS) {
+      order.push(anchor)
+    } else {
+      const oldest = order[ctx.anchorOrderPos]!
+      map.delete(oldest)
+      order[ctx.anchorOrderPos] = anchor
+      ctx.anchorOrderPos = ctx.anchorOrderPos + 1 === MAX_ANCHORS ? 0 : ctx.anchorOrderPos + 1
+    }
+  }
+  map.set(anchor, ctx.turnId)
 }
 
 /** One item's events for one phase (see the module comment). */
-export function itemEvents(item: Rec, phase: 'started' | 'completed', ctx: ItemContext, time: number): AgentEvent[] {
-  const out: AgentEvent[] = []
+export function itemEvents(item: Rec, phase: 'started' | 'completed', ctx: ItemContext, time: number, out: AgentEvent[] = []): AgentEvent[] {
   const type = str(item.type)
   const id = str(item.id) ?? ''
   if (type === undefined) return out
@@ -293,12 +343,11 @@ export function itemEvents(item: Rec, phase: 'started' | 'completed', ctx: ItemC
   switch (type) {
     case 'userMessage': {
       if (phase !== 'started') return out
-      const { text, blocks } = userContent(item.content)
-      const images = transcriptImages(item.content, id, ctx.cwd)
+      const { text, blocks, images } = userContent(item.content, id, ctx.cwd)
       const clientId = str(item.clientId)
       rememberAnchor(ctx, id)
       const output = BASH_OUTPUT.exec(text)
-      out.push({
+      const event: Mutable<AgentEventOf<'user.message'>> = {
         type: 'user.message',
         id: clientId ?? id,
         anchor: id,
@@ -308,8 +357,9 @@ export function itemEvents(item: Rec, phase: 'started' | 'completed', ctx: ItemC
         source: output === null ? 'user' : 'command-output',
         text: output === null ? text : output[1]!.trim(),
         blocks,
-        ...(images.length === 0 ? {} : { images }),
-      })
+      }
+      if (images.length > 0) event.images = images
+      out.push(event)
       return out
     }
     case 'hookPrompt': {
@@ -397,7 +447,9 @@ export function itemEvents(item: Rec, phase: 'started' | 'completed', ctx: ItemC
       const call = toolCallOf(item, ctx.cwd)
       if (call === undefined) return
       ctx.openTools.set(id, { name: call.name, startedAt: time })
-      out.push({ type: 'tool.call', seq: ctx.nextSeq(), turn: ctx.turn, step: ctx.step, callId: id, name: call.name, argsJson: call.argsJson, ...(call.presentation === undefined ? {} : { presentation: call.presentation }), time })
+      const event: Mutable<AgentEventOf<'tool.call'>> = { type: 'tool.call', seq: ctx.nextSeq(), turn: ctx.turn, step: ctx.step, callId: id, name: call.name, argsJson: call.argsJson, time }
+      if (call.presentation !== undefined) event.presentation = call.presentation
+      out.push(event)
     }
     if (phase === 'started') {
       if (!ctx.openTools.has(id)) startCall()
@@ -417,7 +469,7 @@ export function itemEvents(item: Rec, phase: 'started' | 'completed', ctx: ItemC
       const image = dataUrlImageFacade(`${id}#${index}`, `data:${mime};base64,${data}`)
       if (image !== undefined) images.push(image)
     })
-    out.push({
+    const event: Mutable<AgentEventOf<'tool.result'>> = {
       type: 'tool.result',
       seq: ctx.nextSeq(),
       turn: ctx.turn,
@@ -427,10 +479,12 @@ export function itemEvents(item: Rec, phase: 'started' | 'completed', ctx: ItemC
       time,
       content: result.content,
       text: result.text,
-      ...(images.length === 0 ? {} : { images }),      ...(result.errorText === undefined ? {} : { errorText: result.errorText }),
-      ...(result.structured === undefined ? {} : { structured: result.structured }),
-      ...(result.presentation === undefined ? {} : { presentation: result.presentation }),
-    })
+    }
+    if (images.length > 0) event.images = images
+    if (result.errorText !== undefined) event.errorText = result.errorText
+    if (result.structured !== undefined) event.structured = result.structured
+    if (result.presentation !== undefined) event.presentation = result.presentation
+    out.push(event)
     return out
   }
   // An item type this backend does not render: the plugin renderer seam

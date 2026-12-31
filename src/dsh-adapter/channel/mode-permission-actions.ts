@@ -9,7 +9,16 @@ import { modeDisplayName, type SessionModeSpec } from '../../sessionModes.js'
 import { snapshotLiveSessionEvents } from '../compat/liveSession.js'
 import type { DshChannelBinding } from './binding.js'
 import { createModeActions, reportModeSwitchFailure } from './mode-actions.js'
-import { createPermissionIdentity, foldPermissionPreset, type PermissionIdentity } from './mode-permission.js'
+import { createPermissionIdentity, type PermissionIdentity } from './mode-permission.js'
+import {
+  autoPresetConfirmed,
+  foldModeEvents,
+  foldPermissionPreset,
+  foldPlanActive,
+  previousPermissionPreset,
+} from './mode-event-folds.js'
+
+export { autoPresetConfirmed }
 import { PERMISSION_PRESET_CUSTOM } from './permissions.js'
 import type { PermissionModeRoster } from './mode-roster.js'
 import type { ChannelState } from './types.js'
@@ -20,39 +29,6 @@ type ModeCapture = ReturnType<Binding['capture']>
 /** The composition seam `createModeActions` owns; this factory forwards every
  *  member verbatim so both stay in lockstep. */
 type BaseModeActionDeps = Parameters<typeof createModeActions>[2]
-
-// Atom folds mirrored from mode-actions.ts: `createModeActions` does not
-// export them, and the permission-aware derive below must reproduce its
-// atom fallback exactly to stay the single source of the indicator.
-const foldPlanActive = (events: readonly SessionEvent[]): boolean => {
-  let active = false
-  for (const event of events) {
-    if ((event as { type: string }).type === 'plan/mode') {
-      active = (event.data as unknown as { active?: boolean }).active === true
-    }
-  }
-  return active
-}
-const foldSandboxMode = (events: readonly SessionEvent[]): string | undefined => {
-  let mode: string | undefined
-  for (const event of events) {
-    if ((event as { type: string }).type === 'sandbox/mode') {
-      const value = (event.data as unknown as { mode?: string }).mode
-      if (typeof value === 'string') mode = value
-    }
-  }
-  return mode
-}
-const foldApprovalPolicy = (events: readonly SessionEvent[]): string | undefined => {
-  let policy: string | undefined
-  for (const event of events) {
-    if ((event as { type: string }).type === 'approval/policy') {
-      const value = (event.data as unknown as { policy?: string }).policy
-      if (typeof value === 'string') policy = value
-    }
-  }
-  return policy
-}
 
 /**
  * Durable-identity-first mode index. A durable permission identity is
@@ -67,48 +43,24 @@ function derivePermissionModeIndex(
   modes: readonly SessionModeSpec[],
   events: readonly SessionEvent[],
 ): number {
-  const identity = foldPermissionPreset(events)
+  const folds = foldModeEvents(events)
+  const identity = folds.permissionPreset
   if (identity !== undefined) {
     const permissionIndex = modes.findIndex(
       spec =>
         spec.permission === identity
-        && (spec.plan === undefined || foldPlanActive(events) === spec.plan),
+        && (spec.plan === undefined || folds.planActive === spec.plan),
     )
     if (permissionIndex >= 0) return permissionIndex
   }
   const index = modes.findIndex(
     spec =>
       spec.permission === undefined
-      && (spec.plan === undefined || foldPlanActive(events) === spec.plan)
-      && (spec.sandbox === undefined || foldSandboxMode(events) === spec.sandbox)
-      && (spec.approval === undefined || foldApprovalPolicy(events) === spec.approval),
+      && (spec.plan === undefined || folds.planActive === spec.plan)
+      && (spec.sandbox === undefined || folds.sandbox === spec.sandbox)
+      && (spec.approval === undefined || folds.approval === spec.approval),
   )
   return index >= 0 ? index : 0
-}
-
-/** The durable identity held before the latest `permission/preset` event.
- *  Non-string presets are skipped exactly as {@link foldPermissionPreset}
- *  skips them, so both folds agree on what the session sat on. */
-function previousPermissionPreset(events: readonly SessionEvent[]): string | undefined {
-  let previous: string | undefined
-  let latest: string | undefined
-  for (const event of events) {
-    if ((event as { type: string }).type !== 'permission/preset') continue
-    const preset = (event.data as unknown as { preset?: unknown }).preset
-    if (typeof preset !== 'string') continue
-    previous = latest
-    latest = preset
-  }
-  return previous
-}
-
-/** Whether this session's log ever selected the experimental `auto` preset
- *  (picker confirmation, typed command, or a resumed Auto session). Only then
- *  may Shift+Tab land on it: a key press cannot await the risk confirmation. */
-export function autoPresetConfirmed(events: readonly SessionEvent[]): boolean {
-  return events.some(event =>
-    (event as { type: string }).type === 'permission/preset'
-    && (event.data as unknown as { preset?: unknown }).preset === PERMISSION_PRESET_AUTO)
 }
 
 /**
@@ -416,18 +368,11 @@ export function createPermissionModeActions(
       if (permissionPrefSeeded.has(session)) return
       const events = snapshotLiveSessionEvents(session)
       const pinnedIdentity = compositionDefaultPreset()
-      let touchesPlanes = false
-      for (const event of events) {
-        const known = (event as { type: string }).type
-        if (known === 'permission/preset' || known === 'sandbox/mode' || known === 'approval/policy') {
-          touchesPlanes = true
-        } else if (known === 'turn/start') {
-          // The session has been used: its planes are the ones it ran with,
-          // never this boot's preference.
-          return
-        }
-      }
-      if (touchesPlanes && (pinnedIdentity === undefined || foldPermissionPreset(events) !== pinnedIdentity)) return
+      const folds = foldModeEvents(events)
+      // The session has been used: its planes are the ones it ran with,
+      // never this boot's preference.
+      if (folds.hasTurnStart) return
+      if (folds.touchesPlanes && (pinnedIdentity === undefined || folds.permissionPreset !== pinnedIdentity)) return
       // Fail closed against the mounted roster: an identity this
       // deployment does not offer must not be driven through /permission
       // (it would surface as a boot-time switch failure).

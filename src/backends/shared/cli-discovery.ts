@@ -340,6 +340,7 @@ export function compareSemverDesc(a: string, b: string): number {
 function listSubdirsSemverDesc(parentDir: string): string[] {
   let names: string[]
   try {
+    if (statSync(parentDir, { throwIfNoEntry: false })?.isDirectory() !== true) return []
     names = readdirSync(parentDir)
   } catch {
     return []
@@ -366,6 +367,7 @@ function readNpmrcPrefix(home: string, platform: NodeJS.Platform): string | unde
   if (home === '') return undefined
   const p = pathModuleFor(platform)
   const npmrc = p.join(home, '.npmrc')
+  if (!existsSync(npmrc)) return undefined
   let content: string
   try {
     content = readFileSync(npmrc, 'utf8')
@@ -389,8 +391,10 @@ function readNpmrcPrefix(home: string, platform: NodeJS.Platform): string | unde
 
 function resolvePosixNvmDefault(nvmDir: string, versions: readonly string[]): string | undefined {
   const aliasFile = (rel: string): string | undefined => {
+    const path = posix.join(nvmDir, 'alias', rel)
+    if (!existsSync(path)) return undefined
     try {
-      const value = readFileSync(posix.join(nvmDir, 'alias', rel), 'utf8').trim()
+      const value = readFileSync(path, 'utf8').trim()
       return value === '' ? undefined : value
     } catch {
       return undefined
@@ -726,7 +730,7 @@ function readShimText(filePath: string): string | undefined {
 
 function isRegularFile(filePath: string): boolean {
   try {
-    return statSync(filePath).isFile()
+    return statSync(filePath, { throwIfNoEntry: false })?.isFile() === true
   } catch {
     return false
   }
@@ -734,7 +738,7 @@ function isRegularFile(filePath: string): boolean {
 
 function isRunnableFile(filePath: string, platform: NodeJS.Platform): boolean {
   try {
-    if (!statSync(filePath).isFile()) return false
+    if (statSync(filePath, { throwIfNoEntry: false })?.isFile() !== true) return false
     if (platform !== 'win32') accessSync(filePath, constants.X_OK)
     return true
   } catch {
@@ -951,6 +955,7 @@ export function parseShimTarget(
 }
 
 function readPackageJsonVersion(pkgJsonPath: string, requireBin = false): string | undefined {
+  if (!existsSync(pkgJsonPath)) return undefined
   try {
     const parsed = JSON.parse(readFileSync(pkgJsonPath, 'utf8')) as { version?: unknown; bin?: unknown }
     if (requireBin) {
@@ -996,6 +1001,7 @@ function readVoltaPackageVersion(launcherPath: string, platform: NodeJS.Platform
   const cmdName = p.basename(launcherPath).replace(/\.(?:exe|cmd|bat|ps1)$/iu, '')
   if (cmdName === '') return undefined
   const binMetaPath = p.join(voltaRoot, 'tools', 'user', 'bins', `${cmdName}.json`)
+  if (!existsSync(binMetaPath)) return undefined
   let pkgName: string | undefined
   try {
     const meta = JSON.parse(readFileSync(binMetaPath, 'utf8')) as { package?: unknown }
@@ -1111,7 +1117,7 @@ function readDirCached(dir: string, platform: NodeJS.Platform): ReadonlyMap<stri
   const now = Date.now()
   let currentMtimeMs: number | null = null
   try {
-    currentMtimeMs = statSync(dir).mtimeMs
+    currentMtimeMs = statSync(dir, { throwIfNoEntry: false })?.mtimeMs ?? null
   } catch {
     currentMtimeMs = null
   }

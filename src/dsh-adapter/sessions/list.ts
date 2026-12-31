@@ -277,7 +277,10 @@ export async function listSummaries(
   })
   const recordsById = new Map<string, typeof records[number]>()
   const earlyEnrichments = new Map<string, DerivedEntry>()
+  let summaries: SessionSummary[] = []
   let summariesReady = false
+  let nextPartialAt = 32
+  let workspaceReported = false
   const notifyEnriched = (id: string, enriched: DerivedEntry): void => {
     if (!summariesReady) {
       earlyEnrichments.set(id, enriched)
@@ -410,11 +413,20 @@ export async function listSummaries(
     const record = { header, facts, cached, derived }
     records.push(record)
     recordsById.set(header.id, record)
+    summaries.push(summaryOf(record))
+    const workspaceBoundary = !workspaceReported && records.length === workspace.size && records.length < listed.length
+    if (workspaceBoundary) workspaceReported = true
+    if (workspaceBoundary || records.length >= nextPartialAt) {
+      if (listingVersions.get(identity) === version && onPartial !== undefined) {
+        onPartial(summaries.slice().sort(compareSummaries))
+      }
+      nextPartialAt = Math.max(nextPartialAt * 2, records.length + 32)
+      if (nextPartialAt > records.length + 512) nextPartialAt = records.length + 512
+    }
     // Yield even for a cold index: scanning many individually bounded logs
     // must not freeze the renderer. Partial rows are never saved as a snapshot.
     // A small workspace must paint before we touch another project's logs.
-    if (records.length % 32 === 0 || (records.length === workspace.size && records.length < listed.length)) {
-      if (listingVersions.get(identity) === version) onPartial?.(records.map(summaryOf).sort(compareSummaries))
+    if (records.length % 32 === 0 || workspaceBoundary) {
       await new Promise<void>(resolve => setImmediate(resolve))
       signal?.throwIfAborted()
     }
@@ -439,7 +451,7 @@ export async function listSummaries(
     const record = recordsById.get(id)
     if (record?.derived?.revision === enriched.revision) record.derived = enriched
   }
-  const summaries: SessionSummary[] = records.map(summaryOf)
+  if (earlyEnrichments.size > 0) summaries = records.map(summaryOf)
   summariesReady = true
 
   if (newest) {

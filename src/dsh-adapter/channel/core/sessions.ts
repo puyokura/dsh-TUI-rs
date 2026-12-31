@@ -145,7 +145,8 @@ export function createCoreSessionActions(deps: {
         const snapshot = await preview(sessionId, { ...(cwd === undefined || cwd === '' ? {} : { cwd }) })
         if (snapshot === undefined) return []
         const entries: PreviewEntry[] = []
-        for (const event of snapshot.events) {
+        for (let index = snapshot.events.length - 1; index >= 0 && entries.length < 6; index -= 1) {
+          const event = snapshot.events[index]!
           if (event.type === 'user.message' && event.source === 'user') {
             const text = event.text.trim() || ((event.images?.length ?? 0) > 0
               || event.blocks.some(block => block.type === 'image' || block.type === 'localImage') ? `[${t('transcript-image')}]` : '')
@@ -155,7 +156,8 @@ export function createCoreSessionActions(deps: {
             if (text !== '') entries.push({ role: 'assistant', text, at: event.time })
           }
         }
-        return entries.slice(-6)
+        entries.reverse()
+        return entries
       } catch {
         return []
       }

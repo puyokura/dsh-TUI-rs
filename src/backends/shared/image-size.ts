@@ -9,7 +9,6 @@
  * Formats the probe cannot identify return null and MUST be forced through
  * an actual decode for measurement — never read as "small enough".
  */
-
 /** Pixel dimensions read from an encoded image's header. */
 export interface ImageSizeProbe {
   readonly width: number

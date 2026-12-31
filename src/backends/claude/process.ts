@@ -291,8 +291,18 @@ export function inferClaudeInstallSource(filePath: string, env: NodeJS.ProcessEn
 export function createStderrSink(line: (text: string) => void): (data: string) => void {
   let partial = ''
   return data => {
-    const lines = (partial + data).split(/\r?\n/u)
-    partial = lines.pop() ?? ''
-    for (const text of lines) if (text.trim() !== '') line(text)
+    let start = 0
+    for (let index = data.indexOf('\n'); index !== -1; index = data.indexOf('\n', start)) {
+      const piece = data.slice(start, index)
+      start = index + 1
+      let text = partial === '' ? piece : partial + piece
+      partial = ''
+      if (text.endsWith('\r')) text = text.slice(0, -1)
+      if (text.trim() !== '') line(text)
+    }
+    if (start < data.length) {
+      const tail = data.slice(start)
+      partial = partial === '' ? tail : partial + tail
+    }
   }
 }

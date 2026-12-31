@@ -1,4 +1,5 @@
 import type { BackgroundJobOutputChannel, BackgroundJobOutputLine, BackgroundJobStatus, BackgroundJobState, JobTimelineEvent } from '../adapter/ports/channel-view.js'
+import { jobsKernelOutputRust, jobsOutputTailLinesRust } from './jobs-rust.js'
 export type { BackgroundJobOutputChannel, BackgroundJobOutputLine, BackgroundJobStatus, BackgroundJobState, JobTimelineEvent } from '../adapter/ports/channel-view.js'
 
 
@@ -119,6 +120,8 @@ export const JOBS_MAX_OUTPUT_LINES = 30
 export const JOBS_MAX_TIMELINE = 40
 /** A `job_output` result's trailing status suffix — never a waterfall line. */
 const STATUS_SUFFIX_PATTERN = /^\s*\[status:\s/
+/** Rust threshold for multi-line job output; single-line text skips the bridge. */
+const JOBS_RUST_MIN_CHARS = 8 * 1024
 
 function isTerminal(status: BackgroundJobStatus): boolean {
   return status === 'completed' || status === 'killed' || status === 'failed'
@@ -319,11 +322,25 @@ export class BackgroundJobStore {
   onOutputSeen(id: string, text: string, at = Date.now()): void {
     const job = this.jobs.get(id)
     if (job === undefined || text === '') return
-    const lines = text
-      .split(/\r?\n/)
-      .map(line => line.replace(/\s+$/, ''))
-      .filter(line => line !== '' && !STATUS_SUFFIX_PATTERN.test(line))
-      .map(text => ({ text }))
+    let lines: BackgroundJobOutputLine[]
+    if (text.indexOf('\n') === -1) {
+      // A trailing segment without a newline has no `\r?\n` split at all;
+      // trimming it natively avoids encoding a huge one-line payload.
+      const line = text.trimEnd()
+      lines = line === '' || STATUS_SUFFIX_PATTERN.test(line) ? [] : [{ text: line }]
+    } else {
+      const rustLines = text.length >= JOBS_RUST_MIN_CHARS
+        ? jobsOutputTailLinesRust(text, JOBS_MAX_OUTPUT_LINES)
+        : undefined
+      lines = rustLines !== undefined
+        ? rustLines.map(text => ({ text }))
+        : text
+          .split(/\r?\n/)
+          .map(line => line.trimEnd())
+          .filter(line => line !== '' && !STATUS_SUFFIX_PATTERN.test(line))
+          .slice(-JOBS_MAX_OUTPUT_LINES)
+          .map(text => ({ text }))
+    }
     if (lines.length === 0) return
     job.outputLines = [...job.outputLines, ...lines].slice(-JOBS_MAX_OUTPUT_LINES)
     job.lastOutputAt = at
@@ -369,28 +386,65 @@ export class BackgroundJobStore {
     const appended: BackgroundJobOutputLine[] = []
     let gapPending = read.lossy === true
     let gapSeen = read.lossy === true
+    let firstChannel: BackgroundJobOutputChannel | undefined
     for (const chunk of read.chunks) {
       if (chunk.gapBefore === true) { gapPending = true; gapSeen = true }
-      let text = state.partial + chunk.text
+      const text = state.partial + chunk.text
       state.partial = ''
+      if (text.indexOf('\n') === -1) {
+        if (text.indexOf('\r') === -1) {
+          state.partial = text
+        } else {
+          const at = text.lastIndexOf('\r')
+          state.partial = text.slice(at + 1)
+        }
+        continue
+      }
       // A \r not followed by \n is a same-line rewrite (progress spinners);
       // keep the tail after the last one so the panel shows the newest form.
-      const lines = text.split(/\r?\n/)
-      if (!text.endsWith('\n')) {
-        state.partial = lines.pop() ?? ''
+      const rust = text.length >= JOBS_RUST_MIN_CHARS
+        ? jobsKernelOutputRust(text, JOBS_MAX_OUTPUT_LINES)
+        : undefined
+      let lines: readonly string[]
+      let firstKeptIsFirst: boolean
+      if (rust !== undefined) {
+        lines = rust.lines
+        firstKeptIsFirst = rust.firstKeptIsFirst
+        state.partial = rust.partial
       } else {
-        lines.pop()
+        const parts = text.split(/\r?\n/)
+        if (!text.endsWith('\n')) {
+          state.partial = parts.pop() ?? ''
+        } else {
+          parts.pop()
+        }
+        const kept: string[] = []
+        for (const raw of parts) {
+          const trimmed = raw.trimEnd()
+          if (trimmed !== '') kept.push(trimmed)
+        }
+        firstKeptIsFirst = kept.length <= JOBS_MAX_OUTPUT_LINES
+        lines = kept.length > JOBS_MAX_OUTPUT_LINES ? kept.slice(-JOBS_MAX_OUTPUT_LINES) : kept
+        if (state.partial !== '') {
+          // The parked piece has no \n, so any \r is a lone rewrite and the
+          // text after the last one is the newest form.
+          const at = state.partial.lastIndexOf('\r')
+          if (at !== -1) state.partial = state.partial.slice(at + 1)
+        }
       }
-      for (const raw of lines) {
-        const trimmed = raw.replace(/\s+$/, '')
-        if (trimmed === '') continue
-        appended.push({ text: trimmed, ...(chunk.channel === undefined ? {} : { channel: chunk.channel }), ...(gapPending ? { gapBefore: true } : {}) })
+      if (lines.length > 0) {
+        for (let index = 0; index < lines.length; index += 1) {
+          appended.push({
+            text: lines[index]!,
+            ...(chunk.channel === undefined ? {} : { channel: chunk.channel }),
+            ...(gapPending && index === 0 && firstKeptIsFirst ? { gapBefore: true } : {}),
+          })
+        }
+        if (firstChannel === undefined && chunk.channel !== undefined) firstChannel = chunk.channel
         gapPending = false
       }
-      if (state.partial !== '') {
-        // Re-split parked tail the same way so an embedded \r refreshes it.
-        const parts = state.partial.split(/\r(?!\n)/)
-        state.partial = parts[parts.length - 1]
+      if (appended.length > JOBS_MAX_OUTPUT_LINES) {
+        appended.splice(0, appended.length - JOBS_MAX_OUTPUT_LINES)
       }
     }
     state.cursor = read.next
@@ -404,7 +458,7 @@ export class BackgroundJobStore {
       job.lastOutputAt = at
       // One observation per drain: the bytes this pull advanced and the
       // dominant channel label, when the chunks carried one.
-      const channel = appended.find(line => line.channel !== undefined)?.channel
+      const channel = firstChannel
       recordTimeline(job, { kind: 'output', at, bytes: read.next - startCursor, ...(channel === undefined ? {} : { channel }) })
       this.events.onChanged?.()
     } else if (job.outputTotalBytes !== read.next) {

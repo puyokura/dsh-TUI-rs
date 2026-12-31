@@ -17,7 +17,7 @@
  * @module @deepseek-harness-tui/dsh-tui/migrate/adapters/grok-build.parse
  */
 import { isInjectedText, unwrapUserText } from '../parse/injection.js'
-import { isRecord, parseJsonl, type JsonRecord } from '../parse/jsonl.js'
+import { isRecord, scanJsonl, type JsonRecord } from '../parse/jsonl.js'
 import { emptyStats } from '../parse/role-turns.js'
 import { normalizeTitle } from '../parse/title.js'
 import { CallIndex, IMAGE_PLACEHOLDER, closeToolPairs, newStep } from '../parse/tools.js'
@@ -79,8 +79,7 @@ export function parseGrokSession(input: GrokSessionInput): MigrationSession | un
   const ownTitle = normalizeTitle([summaryDoc.generated_title, summaryDoc.session_summary]
     .find((candidate): candidate is string => typeof candidate === 'string' && candidate.trim() !== ''))
 
-  const { records, badLines } = parseJsonl(input.chatHistory)
-  const stats = { ...emptyStats(), badLines }
+  const stats = emptyStats()
   let turns: ImportTurn[] = []
   let current: ImportTurn | undefined
   let pendingReasoning: string[] = []
@@ -95,7 +94,7 @@ export function parseGrokSession(input: GrokSessionInput): MigrationSession | un
   }
   const calls = new CallIndex()
 
-  for (const row of records) {
+  stats.badLines = scanJsonl(input.chatHistory, row => {
     const kind = row.type === undefined ? row.role : row.type
     if (kind === 'user') {
       // Tagged synthetic injections (system reminders, compaction meta, …)
@@ -110,26 +109,26 @@ export function parseGrokSession(input: GrokSessionInput): MigrationSession | un
         } else {
           stats.filtered += 1
         }
-        continue
+        return
       }
       const raw = blocksText(row.content)
       // Untagged injection: the environment block (`<user_info>`) that opens
       // every session and follows every compaction.
       if (isInjectedText(raw)) {
         stats.filtered += 1
-        continue
+        return
       }
       // The human words sit inside `<user_query>`, possibly behind an
       // interrupt or "sent while you were working" notice.
       const prompt = unwrapUserText(raw)
-      if (prompt === '') continue
+      if (prompt === '') return
       // Speaking over a running turn cut that turn short.
       if (row.prior_turn_interrupt !== undefined && current !== undefined) current.aborted = true
       current = openTurn(prompt)
     } else if (kind === 'assistant') {
       const text = blocksText(row.content)
       const toolCalls = Array.isArray(row.tool_calls) ? row.tool_calls.filter(isRecord) : []
-      if (text === '' && pendingReasoning.length === 0 && toolCalls.length === 0) continue
+      if (text === '' && pendingReasoning.length === 0 && toolCalls.length === 0) return
       current ??= openTurn('')
       if (typeof row.model_id === 'string' && row.model_id !== '') lastModel = row.model_id
       const step = newStep(typeof row.model_id === 'string' && row.model_id !== '' ? row.model_id : undefined)
@@ -148,7 +147,7 @@ export function parseGrokSession(input: GrokSessionInput): MigrationSession | un
     } else if (kind === 'tool_result') {
       if (typeof row.tool_call_id !== 'string') {
         calls.orphans += 1
-        continue
+        return
       }
       const images = Array.isArray(row.images) ? row.images.length : 0
       const text = [blocksText(row.content), ...Array.from({ length: images }, () => IMAGE_PLACEHOLDER)].filter(part => part !== '').join('\n')
@@ -159,7 +158,7 @@ export function parseGrokSession(input: GrokSessionInput): MigrationSession | un
       const text = reasoningText(row)
       if (text !== '') pendingReasoning.push(text)
     }
-  }
+  })
 
   if (pendingCompaction !== undefined) turns.push({ prompt: '', compaction: pendingCompaction, steps: [] })
   turns = turns.filter(turn => turn.prompt !== '' || turn.steps.length > 0 || turn.compaction !== undefined)

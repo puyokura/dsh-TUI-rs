@@ -1,3 +1,5 @@
+import { appendLiveOutputRust } from './live-output-rust.js'
+
 /**
  * The bounded live-output tail of a running tool (`tool.output`, N4): the
  * shared projector appends every chunk here and publishes the retained
@@ -46,10 +48,20 @@ export function liveOutputLineCount(tail: Pick<LiveOutputTail, 'text' | 'breaks'
 
 /** Append one chunk, keeping the tail within both bounds. */
 export function appendLiveOutput(tail: LiveOutputTail | undefined, chunk: string): LiveOutputTail {
+  if (liveOutputShouldUseRust(chunk)) {
+    const rust = appendLiveOutputRust(tail, chunk, LIVE_OUTPUT_MAX_LINES, LIVE_OUTPUT_MAX_CHARS)
+    if (rust !== undefined) return rust
+  }
+  if (chunk === '' && tail === undefined) return { text: '', breaks: 0, dropped: 0 }
   let text = (tail?.text ?? '') + chunk
+  const sourceLength = text.length
   let breaks = (tail?.breaks ?? 0) + countBreaks(chunk)
   let dropped = tail?.dropped ?? 0
-  const lines = liveOutputLineCount({ text, breaks })
+  const endsBreak = chunk !== ''
+    ? chunk.charCodeAt(chunk.length - 1) === 0x0a
+    : tail!.text !== '' && tail!.text.charCodeAt(tail!.text.length - 1) === 0x0a
+  const lines = text === '' ? 0 : breaks + (endsBreak ? 0 : 1)
+  let trimmed = false
   if (lines > LIVE_OUTPUT_MAX_LINES) {
     const excess = lines - LIVE_OUTPUT_MAX_LINES
     let cut = 0
@@ -57,6 +69,7 @@ export function appendLiveOutput(tail: LiveOutputTail | undefined, chunk: string
     text = text.slice(cut)
     breaks -= excess
     dropped += excess
+    trimmed = true
   }
   if (text.length > LIVE_OUTPUT_MAX_CHARS) {
     const from = text.length - LIVE_OUTPUT_MAX_CHARS
@@ -64,20 +77,46 @@ export function appendLiveOutput(tail: LiveOutputTail | undefined, chunk: string
     // later. When that break is the text's last character (one huge closed
     // line) or there is none (one huge open line), the newest line itself
     // is clipped instead.
-    const at = text.indexOf('\n', Math.max(0, from - 1))
     let start: number
-    if (at !== -1 && at + 1 < text.length) {
-      start = at + 1
-    } else {
+    if (breaks === 0) {
       start = from
       const code = text.charCodeAt(start)
       // Never start on the low half of a surrogate pair.
       if (code >= 0xdc00 && code <= 0xdfff) start += 1
+    } else {
+      const at = text.indexOf('\n', Math.max(0, from - 1))
+      if (at !== -1 && at + 1 < text.length) {
+        start = at + 1
+      } else {
+        start = from
+        const code = text.charCodeAt(start)
+        // Never start on the low half of a surrogate pair.
+        if (code >= 0xdc00 && code <= 0xdfff) start += 1
+      }
     }
-    const removed = countBreaks(text, 0, start)
+    const removed = breaks === 0 ? 0 : countBreaks(text, 0, start)
     text = text.slice(start)
     breaks -= removed
     dropped += removed
+    trimmed = true
+  }
+  if (trimmed && sourceLength > LIVE_OUTPUT_MAX_CHARS * 2) {
+    // Drop the sliced string's reference to a much larger source chunk.
+    text = (' ' + text).slice(1)
   }
   return { text, breaks, dropped }
+}
+
+/** Only dense newline streams need Rust: sparse prose and long lines stay on
+ *  the native string fast path. */
+function liveOutputShouldUseRust(chunk: string): boolean {
+  if (chunk.length < 256) return false
+  const sample = chunk.slice(0, 1024)
+  let newlines = 0
+  let at = -1
+  while ((at = sample.indexOf('\n', at + 1)) !== -1) {
+    newlines += 1
+    if (newlines >= 128) return true
+  }
+  return chunk.length >= 8192 && newlines >= 48
 }

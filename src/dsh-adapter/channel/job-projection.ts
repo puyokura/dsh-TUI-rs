@@ -1,5 +1,5 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { markChannelReadDirty } from '../../adapter/channel/read-view.js'
+import { markChannelReadDirty, markChannelReadRowDirty } from '../../adapter/channel/read-view.js'
 import { t } from '../../i18n.js'
 import { jobDisplayTitle } from '../../channel/job-format.js'
 import { BackgroundJobStore, formatJobDuration, type BackgroundJobState, type JobsRuntime } from '../jobs.js'
@@ -98,8 +98,7 @@ export function createJobProjection(
       outputLines: job.outputLines,
     }
     row.text = jobDisplayTitle(job)
-    markChannelReadDirty(row)
-    markChannelReadDirty(state.rows)
+    markChannelReadRowDirty(row, state.rows)
   }
 
   /**

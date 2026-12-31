@@ -135,10 +135,13 @@ export function attachDshExtensions(
   // in-flight snapshot on `/clear` / conversation reset.
   let resetLoadedContext: (() => void) | undefined
   let loadedContextResetPending = false
-  let loadedContextPromise: Promise<{ refresh(): Promise<void>; reset(): void }> | undefined
+  let loadedContextPromise: Promise<{
+    refresh(options?: { readonly reuseAssembly?: boolean }): Promise<void>
+    reset(): void
+  }> | undefined
   // Assigned once `refreshLoadedContext` is built below; reset hooks can run
   // earlier during construction, where there is no refresher to schedule yet.
-  let refreshLoadedContextReady: (() => Promise<void>) | undefined
+  let refreshLoadedContextReady: ((options?: { readonly reuseAssembly?: boolean }) => Promise<void>) | undefined
   const invalidateLoadedContext = (): void => {
     if (resetLoadedContext === undefined) {
       loadedContextResetPending = true
@@ -597,7 +600,7 @@ export function attachDshExtensions(
   })
   // Lazy-load `loaded-context.ts` (pulls dsh-agent-instructions & dsh-system-prompt)
   // and reuse skillCatalog's shared snapshot so startup never runs a 3rd scan.
-  const refreshLoadedContext = (): Promise<void> => {
+  const refreshLoadedContext = (options?: { readonly reuseAssembly?: boolean }): Promise<void> => {
     if (!owner.current()) return Promise.resolve()
     return (loadedContextPromise ??= import('./loaded-context.js')
       .then(({ createLoadedContextRefresher }) => createLoadedContextRefresher(ctx, {
@@ -623,7 +626,7 @@ export function attachDshExtensions(
         loadedContextResetPending = false
         throw error
       }))
-      .then(refresher => refresher.refresh())
+      .then(refresher => refresher.refresh(options))
   }
   refreshLoadedContextReady = refreshLoadedContext
   // The session-environment plugin registers a session's other folders during
@@ -632,7 +635,9 @@ export function attachDshExtensions(
   // host has applied it (the step's own assembly was resolved before it).
   owner.own(ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next()
-    if (payload.step === 1 && payload.agent === binding.agent && owner.current()) void refreshLoadedContext()
+    if (payload.step === 1 && payload.agent === binding.agent && owner.current()) {
+      void refreshLoadedContext({ reuseAssembly: true })
+    }
     return decision
   }))
 

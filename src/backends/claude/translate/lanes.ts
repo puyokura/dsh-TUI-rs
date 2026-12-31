@@ -38,9 +38,9 @@ function clipLane(text: string): string {
 
 export function createLaneTranslator(context: {
   readonly options: ClaudeTranslatorOptions
-  readonly seq: number
-  readonly turn: number
-  readonly step: number
+  seq: number
+  turn: number
+  step: number
   readonly openCalls: Map<string, { readonly name: string; readonly input: unknown; readonly turn: number; readonly lane?: string }>
   readonly outputFiles: Map<string, string>
   now(): number

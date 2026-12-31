@@ -1,4 +1,5 @@
 import { stringWidth } from '../ink/stringWidth.js'
+import { truncateMiddleSafeRust } from '../ink/stringWidth-rust.js'
 import { truncateToWidth } from '../ink/truncateToWidth.js'
 
 /**
@@ -10,6 +11,10 @@ import { truncateToWidth } from '../ink/truncateToWidth.js'
  */
 export function truncateMiddle(text: string, maxWidth: number): string {
   if (maxWidth <= 0) return ''
+  if (text.length >= 64) {
+    const rust = truncateMiddleSafeRust(text, maxWidth)
+    if (rust !== undefined) return rust
+  }
   if (stringWidth(text) <= maxWidth) return text
   if (maxWidth === 1) return '…'
   const tailBudget = Math.floor((maxWidth - 1) / 2)

@@ -4,10 +4,14 @@
  * credentials and local home paths before stderr enters logs or `/doctor`.
  */
 import { homedir } from 'node:os'
+import { cleanAgentDiagnosticRust } from './diagnostics-rust.js'
 
 // Hard upper bound before running sanitization regexes so multi-megabyte stderr
 // lines can never stall the main thread (ring buffers truncate to <=16 KiB anyway).
 const MAX_DIAGNOSTIC_LINE_CHARS = 4096
+/** Minimum bounded ASCII line length sent through the WASM sanitizer. */
+const DIAGNOSTIC_RUST_MIN_CHARS = 64
+const NON_ASCII = /[^\x00-\x7f]/u
 
 // OSC (`ESC ] ... BEL/ST`), CSI (`ESC [ ... final`), DCS/APC/PM/SOS, and 2-byte ESC sequences.
 const ANSI_ESCAPE = /(?:\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[PX^_][\s\S]*?\x1b\\|\x1b[@-Z\\-_])/gu
@@ -55,9 +59,8 @@ function capDiagnosticInput(line: string): string {
   return line.slice(0, end)
 }
 
-/** Strip ANSI/OSC escapes and redact tokens, API keys, and local home paths. */
-export function cleanAgentDiagnostic(line: string, options: DiagnosticSanitizeOptions = {}): string {
-  let out = capDiagnosticInput(line).replace(ANSI_ESCAPE, '').replace(CONTROL_CHARS, '').trim()
+function cleanAgentDiagnosticTs(bounded: string, options: DiagnosticSanitizeOptions): string {
+  let out = bounded.replace(ANSI_ESCAPE, '').replace(CONTROL_CHARS, '').trim()
   if (out === '') return ''
   for (const secret of options.secrets ?? []) {
     if (secret !== '') out = out.split(secret).join('[redacted]')
@@ -71,6 +74,16 @@ export function cleanAgentDiagnostic(line: string, options: DiagnosticSanitizeOp
   return redactHome(out, home)
 }
 
+/** Strip ANSI/OSC escapes and redact tokens, API keys, and local home paths. */
+export function cleanAgentDiagnostic(line: string, options: DiagnosticSanitizeOptions = {}): string {
+  const bounded = capDiagnosticInput(line)
+  if (bounded.length >= DIAGNOSTIC_RUST_MIN_CHARS && !NON_ASCII.test(bounded)) {
+    const rust = cleanAgentDiagnosticRust(bounded, options)
+    if (rust !== undefined) return rust
+  }
+  return cleanAgentDiagnosticTs(bounded, options)
+}
+
 export interface StderrRingBuffer {
   push(line: string): void
   lines(): readonly string[]
@@ -80,23 +93,26 @@ export interface StderrRingBuffer {
 
 function truncateUtf8(text: string, maxBytes: number): string {
   if (maxBytes <= 0) return ''
-  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text
+  if (text.length <= maxBytes && Buffer.byteLength(text, 'utf8') <= maxBytes) return text
   const ellipsis = maxBytes >= 3 ? '…' : ''
   const budget = maxBytes - Buffer.byteLength(ellipsis, 'utf8')
+  // UTF-8 uses at least one byte per UTF-16 code unit, so no prefix that
+  // fits `budget` bytes can be longer than `budget` code units.
+  const prefix = text.slice(0, Math.min(text.length, budget))
   let low = 0
-  let high = text.length
+  let high = prefix.length
   while (low < high) {
     const mid = (low + high + 1) >> 1
-    if (Buffer.byteLength(text.slice(0, mid), 'utf8') <= budget) low = mid
+    if (Buffer.byteLength(prefix.slice(0, mid), 'utf8') <= budget) low = mid
     else high = mid - 1
   }
   // Avoid cutting inside a surrogate pair.
   let end = low
   if (end > 0) {
-    const code = text.charCodeAt(end - 1)
+    const code = prefix.charCodeAt(end - 1)
     if (code >= 0xd800 && code <= 0xdbff) end -= 1
   }
-  return text.slice(0, end) + ellipsis
+  return prefix.slice(0, end) + ellipsis
 }
 
 /** Bounded FIFO ring buffer capped by both line count and UTF-8 byte budget. */

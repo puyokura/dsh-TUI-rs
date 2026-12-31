@@ -21,7 +21,7 @@
  *
  * @module @deepseek-harness-tui/dsh-tui/migrate/adapters/codex.parse
  */
-import { isRecord, parseJsonl, type JsonRecord } from '../parse/jsonl.js'
+import { isRecord, scanJsonl, type JsonRecord } from '../parse/jsonl.js'
 import { isInjectedText, unwrapUserText } from '../parse/injection.js'
 import { emptyStats } from '../parse/role-turns.js'
 import { normalizeTitle } from '../parse/title.js'
@@ -117,8 +117,7 @@ function toolOutputText(output: unknown): string {
  *   own. Forks (`forked_from_id` without the sub-agent marker) are kept.
  */
 export function parseCodexRollout(input: CodexRolloutInput): MigrationSession | undefined {
-  const { records, badLines } = parseJsonl(input.raw)
-  const stats = { ...emptyStats(), badLines }
+  const stats = emptyStats()
   let turns: ImportTurn[] = []
   let current: ImportTurn | undefined
   let cwd: string | undefined
@@ -223,9 +222,9 @@ export function parseCodexRollout(input: CodexRolloutInput): MigrationSession | 
     }
   }
 
-  for (const record of records) {
+  stats.badLines = scanJsonl(input.raw, record => {
     const payload = record.payload
-    if (!isRecord(payload)) continue
+    if (!isRecord(payload)) return
     const time = toMillis(record.timestamp)
     if (record.type === 'session_meta') {
       // Only the FIRST meta describes this rollout: a forked or spawned
@@ -237,7 +236,7 @@ export function parseCodexRollout(input: CodexRolloutInput): MigrationSession | 
         startedAt ||= toMillis(payload.timestamp) || time
         subagent = payload.thread_source === 'subagent' || (isRecord(payload.source) && payload.source.subagent !== undefined)
       }
-      continue
+      return
     }
     // Codex records the active model per turn; it applies to the steps after it.
     // Compaction boundary: Codex folded the window before it into a handoff
@@ -251,23 +250,23 @@ export function parseCodexRollout(input: CodexRolloutInput): MigrationSession | 
         current = undefined
         step = undefined
       }
-      continue
+      return
     }
     // The only event_msg that carries meaning the response items lack: the
     // turn was interrupted (the recorded reason is always a coarse
     // 'interrupted').
     if (record.type === 'event_msg' && payload.type === 'turn_aborted') {
       if (current !== undefined) current.aborted = true
-      continue
+      return
     }
     if (record.type === 'turn_context') {
       if (typeof payload.model === 'string' && payload.model !== '') model = payload.model
-      continue
+      return
     }
-    if (record.type !== 'response_item') continue
+    if (record.type !== 'response_item') return
     startedAt ||= time
     acceptItem(payload)
-  }
+  })
 
   stats.filtered += pendingInputs.length
   if (pendingCompaction !== undefined) turns.push({ prompt: '', compaction: pendingCompaction, steps: [] })

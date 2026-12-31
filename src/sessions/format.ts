@@ -10,11 +10,22 @@
 import { isAbsolute, relative as pathRelative } from 'node:path'
 import { sessionWorkingDirectory } from '../channel/working-directory.js'
 import { sanitizeHighlightedSnippet } from '../channel/sanitize.js'
+import { clipHighlightedSnippetRust } from '../channel/sanitize-rust.js'
 import { t } from '../i18n.js'
+import {
+  truncateEndSafeRust,
+  truncateRelativeSafeRust,
+  truncateStartSafeRust,
+  wrapPathWidthSafeRust,
+  wrapWidthSafeRust,
+} from '../ink/stringWidth-rust.js'
 import { stringWidth } from '../ink/stringWidth.js'
 import { getGraphemeSegmenter } from '../utils/intl.js'
 import type { SessionKind, TitleSource } from '../dsh-adapter/sessions/index.js'
 import type { Theme } from '../theme.js'
+
+/** Non-ASCII strings benefit from Rust width scanning sooner than ASCII. */
+const NON_ASCII_TEXT = /[^\x00-\x7f]/
 
 /**
  * Truncate to a terminal DISPLAY width, CJK-aware (a wide character costs two
@@ -31,6 +42,10 @@ import type { Theme } from '../theme.js'
  */
 export function truncateWidth(text: string, maxWidth: number): string {
   if (maxWidth <= 0) return ''
+  if (text.length >= 64 && (text.length >= 256 || NON_ASCII_TEXT.test(text))) {
+    const rust = truncateEndSafeRust(text, maxWidth)
+    if (rust !== undefined) return rust
+  }
   if (stringWidth(text) <= maxWidth) return text
   let width = 0
   let out = ''
@@ -113,6 +128,10 @@ export function clipHighlightedSnippet(
     ? Math.max(0, Math.floor(maxCells))
     : maxCells === Number.POSITIVE_INFINITY ? Number.POSITIVE_INFINITY : 0
   if (budget === 0) return { segments: [], width: 0 }
+  if (snippet.length >= 64) {
+    const rust = clipHighlightedSnippetRust(snippet, highlights, budget)
+    if (rust !== undefined) return rust
+  }
   const clean = sanitizeHighlightedSnippet(snippet, highlights)
   if (clean.text === '') return { segments: [], width: 0 }
 
@@ -298,6 +317,10 @@ export function spreadRow(left: string, right: string, columns: number): SpreadR
  */
 export function tailWidth(text: string, maxWidth: number): string {
   if (maxWidth <= 0) return ''
+  if (text.length >= 64 && (text.length >= 256 || NON_ASCII_TEXT.test(text))) {
+    const rust = truncateStartSafeRust(text, maxWidth)
+    if (rust !== undefined) return rust
+  }
   if (stringWidth(text) <= maxWidth) return text
   const characters = [...text]
   let width = 0
@@ -390,6 +413,10 @@ export function kindMark(kind: SessionKind): { glyph: string; color: keyof Theme
  */
 export function wrapWidth(text: string, width: number): string[] {
   if (width <= 0) return []
+  if (text.length >= 64 && (text.length >= 128 || NON_ASCII_TEXT.test(text))) {
+    const rust = wrapWidthSafeRust(text, width)
+    if (rust !== undefined) return rust
+  }
   const lines: string[] = []
   for (const paragraph of text.split('\n')) {
     let line = ''
@@ -421,6 +448,10 @@ export function wrapWidth(text: string, width: number): string[] {
 /** Wrap a directory without dropping its spaces or splitting Unicode graphemes. */
 export function wrapPathWidth(path: string, width: number): string[] {
   if (width <= 0 || path === '') return []
+  if (path.length >= 32) {
+    const rust = wrapPathWidthSafeRust(path, width)
+    if (rust !== undefined) return rust
+  }
   const lines: string[] = []
   let line = ''
   let used = 0
@@ -539,6 +570,10 @@ function relativeInside(base: string, target: string): string | undefined {
  *  A single component wider than the budget keeps its own tail: the leaf names
  *  the directory, its head is the predictable part to lose. */
 function truncateRelative(relative: string, maxCells: number): string {
+  if (relative.length >= 32) {
+    const rust = truncateRelativeSafeRust(relative, maxCells)
+    if (rust !== undefined) return rust
+  }
   if (stringWidth(relative) <= maxCells) return relative
   const segments = relative.split('/').filter(segment => segment !== '')
   let tail = ''

@@ -56,10 +56,39 @@ export interface CodexTranscriptHistoryDeps {
 const RECORD_TURNS_LIMIT = 1000
 const RECORD_CHARS_LIMIT = 64 * 1024 * 1024
 
+/** Character weight of native turn data without materializing its JSON. */
+function charWeight(value: unknown): number {
+  if (typeof value === 'string') return value.length + 2
+  if (value === null) return 4
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value).length
+  if (Array.isArray(value)) {
+    let total = 2
+    for (let index = 0; index < value.length; index += 1) {
+      const item = value[index]
+      total += (index > 0 ? 1 : 0) + (item === undefined || typeof item === 'function' || typeof item === 'symbol' ? 4 : charWeight(item))
+    }
+    return total
+  }
+  if (typeof value === 'object') {
+    let total = 2
+    let first = true
+    for (const key of Object.keys(value)) {
+      const item = (value as Record<string, unknown>)[key]
+      if (item === undefined || typeof item === 'function' || typeof item === 'symbol') continue
+      total += (first ? 0 : 1) + key.length + 3 + charWeight(item)
+      first = false
+    }
+    return total
+  }
+  return 0
+}
+
 /** A synchronous bounded record over native full items, with one older page
  * ready ahead of the user. No I/O, decoding, or live seq changes on older(). */
 export function createCodexTranscriptHistory(deps: CodexTranscriptHistoryDeps): CodexTranscriptHistory {
   let loaded: Rec[] = []
+  /** First live entry of `loaded`; eviction advances this instead of shifting. */
+  let head = 0
   let initial: readonly AgentEvent[] = []
   let cursor: string | undefined
   let cached: { turns: readonly Rec[]; events: readonly AgentEvent[]; next?: string } | undefined
@@ -70,37 +99,88 @@ export function createCodexTranscriptHistory(deps: CodexTranscriptHistoryDeps): 
   let failures = 0
   let closed = false
   const weights = new Map<string, number>()
+  /** Turn id → its index in `loaded` (kept current across prepend/bound). */
+  const indexById = new Map<string, number>()
+  /** Item id → its index in each turn's items array (lazy per turn). */
+  const itemIndexes = new WeakMap<Rec, Map<string, number>>()
   let retainedChars = 0
   const freshContext = (): ItemContext => createItemContext({ cwd: deps.cwd, debug: deps.ctx.debug, now: deps.ctx.now, model: deps.ctx.model })
   const replay = (turns: readonly Rec[]): readonly AgentEvent[] => replayTurns(turns, freshContext())
   const keyOf = (turn: Rec): string => str(turn.id) ?? ''
+  const liveTurns = (): readonly Rec[] => head === 0 ? loaded : loaded.slice(head)
+  const rebuildIndex = (): void => {
+    indexById.clear()
+    for (let index = head; index < loaded.length; index += 1) {
+      const id = keyOf(loaded[index]!)
+      if (id !== '') indexById.set(id, index)
+    }
+  }
   const bound = (): void => {
-    while (loaded.length > RECORD_TURNS_LIMIT || retainedChars > RECORD_CHARS_LIMIT) {
-      const removed = loaded.shift()
+    while (loaded.length - head > RECORD_TURNS_LIMIT || retainedChars > RECORD_CHARS_LIMIT) {
+      const removed = loaded[head]
       if (removed === undefined) break
+      head += 1
       const id = keyOf(removed)
       retainedChars -= weights.get(id) ?? 0
       weights.delete(id)
+      if (id !== '') indexById.delete(id)
+    }
+    if (head >= 512) {
+      loaded = loaded.slice(head)
+      head = 0
+      rebuildIndex()
     }
     record = undefined
   }
   const retain = (turns: Rec[]): void => {
     loaded = turns
+    head = 0
     weights.clear()
     retainedChars = 0
-    for (const turn of loaded) { const weight = JSON.stringify(turn).length; weights.set(keyOf(turn), weight); retainedChars += weight }
+    for (const turn of loaded) { const weight = charWeight(turn); weights.set(keyOf(turn), weight); retainedChars += weight }
     bound()
+    rebuildIndex()
   }
-  const mergeTurn = (turn: Rec): void => {
+  const prepend = (turns: readonly Rec[]): void => {
+    loaded = liveTurns() as Rec[]
+    head = 0
+    if (turns.length > 0) {
+      loaded = [...turns, ...loaded]
+      for (const turn of turns) {
+        const weight = charWeight(turn)
+        weights.set(keyOf(turn), weight)
+        retainedChars += weight
+      }
+    }
+    bound()
+    rebuildIndex()
+  }
+  const mergeTurn = (turn: Rec, weight?: number): void => {
     const id = keyOf(turn)
     if (id === '') return
-    const at = loaded.findIndex(row => keyOf(row) === id)
-    if (at === -1) loaded.push(turn)
-    else loaded[at] = turn
-    const weight = JSON.stringify(turn).length
-    retainedChars += weight - (weights.get(id) ?? 0)
-    weights.set(id, weight)
+    const nextWeight = weight ?? charWeight(turn)
+    const at = indexById.get(id)
+    if (at === undefined) {
+      loaded.push(turn)
+      indexById.set(id, loaded.length - 1)
+    } else {
+      loaded[at] = turn
+    }
+    retainedChars += nextWeight - (weights.get(id) ?? 0)
+    weights.set(id, nextWeight)
     bound()
+  }
+  const itemIndexFor = (turn: Rec, items: readonly unknown[]): Map<string, number> => {
+    let index = itemIndexes.get(turn)
+    if (index === undefined) {
+      index = new Map()
+      for (let at = 0; at < items.length; at += 1) {
+        const id = str(rec(items[at])?.id)
+        if (id !== undefined && !index.has(id)) index.set(id, at)
+      }
+      itemIndexes.set(turn, index)
+    }
+    return index
   }
   const prefetch = (): void => {
     if (closed || cursor === undefined || pending !== undefined || cached !== undefined || failures >= 3) return
@@ -112,7 +192,7 @@ export function createCodexTranscriptHistory(deps: CodexTranscriptHistoryDeps): 
     const task = request.then(answer => {
       if (closed || generation !== gen) return
       const page = rec(answer)
-      const known = new Set(loaded.map(keyOf))
+      const known = new Set(indexById.keys())
       const turns = [...arr(page?.data)].reverse().map(rec).filter((row): row is Rec => row !== undefined && keyOf(row) !== '' && !known.has(keyOf(row)))
       const next = str(page?.nextCursor)
       cached = { turns, events: replay(turns), ...(next === undefined || next === before ? {} : { next }) }
@@ -143,7 +223,7 @@ export function createCodexTranscriptHistory(deps: CodexTranscriptHistoryDeps): 
   const capability: NonNullable<SessionCapabilities['transcript']> = {
     record: () => {
       if (closed) return undefined
-      record ??= replay(loaded)
+      record ??= replay(liveTurns())
       return record
     },
     hasOlder: () => !closed && failures < 3 && (cached !== undefined || cursor !== undefined),
@@ -152,8 +232,8 @@ export function createCodexTranscriptHistory(deps: CodexTranscriptHistoryDeps): 
       if (cached === undefined) { prefetch(); return [] }
       const page = cached
       cached = undefined
-      const known = new Set(loaded.map(keyOf))
-      retain([...page.turns.filter(turn => !known.has(keyOf(turn))), ...loaded])
+      const known = new Set(indexById.keys())
+      prepend(page.turns.filter(turn => !known.has(keyOf(turn))))
       cursor = page.next
       prefetch()
       return page.events
@@ -164,9 +244,9 @@ export function createCodexTranscriptHistory(deps: CodexTranscriptHistoryDeps): 
     capability,
     takeInitial() { const events = initial; initial = []; return events },
     reset: response => { if (!closed) initialize(response, freshContext()) },
-    get turns() { return [...(cached?.turns ?? []), ...loaded] },
+    get turns() { return [...(cached?.turns ?? []), ...liveTurns()] },
     previousTurnId(anchor) {
-      const turns = [...(cached?.turns ?? []), ...loaded]
+      const turns = [...(cached?.turns ?? []), ...liveTurns()]
       const index = turns.findIndex(turn => arr(turn.items).some(item => str(rec(item)?.id) === anchor))
       return index > 0 ? str(turns[index - 1]?.id) : undefined
     },
@@ -176,7 +256,8 @@ export function createCodexTranscriptHistory(deps: CodexTranscriptHistoryDeps): 
         const turn = rec(params.turn)
         const id = turn === undefined ? undefined : str(turn.id)
         if (turn === undefined || id === undefined) return
-        const existing = loaded.find(row => keyOf(row) === id)
+        const existingAt = indexById.get(id)
+        const existing = existingAt === undefined ? undefined : loaded[existingAt]
         const items = [...arr(existing?.items)]
         const byId = new Map(items.map(item => [str(rec(item)?.id), item]))
         for (const item of arr(turn.items)) {
@@ -190,17 +271,33 @@ export function createCodexTranscriptHistory(deps: CodexTranscriptHistoryDeps): 
         const id = str(params.turnId)
         const item = rec(params.item)
         if (id === undefined || item === undefined) return
-        const turn = loaded.find(row => keyOf(row) === id) ?? { id, status: 'inProgress', items: [] }
-        const items = [...arr(turn.items)]
-        const at = items.findIndex(row => str(rec(row)?.id) === str(item.id))
-        if (at === -1) items.push(item)
-        else {
+        const existingAt = indexById.get(id)
+        const existing = existingAt === undefined ? undefined : loaded[existingAt]
+        const ownItems = existing !== undefined && Array.isArray(existing.items)
+        const baseWeight = ownItems ? weights.get(id) ?? charWeight(existing) : undefined
+        const items: unknown[] = ownItems ? existing.items as unknown[] : [...arr(existing?.items)]
+        const turn: Rec = existing === undefined
+          ? { id, status: 'inProgress', items }
+          : ownItems ? existing : { ...existing, items }
+        const itemIndex = itemIndexFor(turn, items)
+        const itemId = str(item.id)
+        const at = itemId === undefined
+          ? items.findIndex(row => str(rec(row)?.id) === undefined)
+          : itemIndex.get(itemId) ?? -1
+        let weightDelta = 0
+        if (at === -1) {
+          weightDelta = (items.length > 0 ? 1 : 0) + charWeight(item)
+          items.push(item)
+          if (itemId !== undefined && !itemIndex.has(itemId)) itemIndex.set(itemId, items.length - 1)
+        } else {
           const prior = rec(items[at])
-          items[at] = prior === undefined ? item : { ...prior, ...item }
+          const next = prior === undefined ? item : { ...prior, ...item }
+          weightDelta = charWeight(next) - (prior === undefined ? 4 : charWeight(prior))
+          items[at] = next
         }
-        mergeTurn({ ...turn, items })
+        mergeTurn(turn, baseWeight === undefined ? charWeight(turn) : baseWeight + weightDelta)
       }
     },
-    close() { closed = true; generation += 1; abort?.abort(); cached = undefined; loaded = []; initial = []; record = undefined; weights.clear() },
+    close() { closed = true; generation += 1; abort?.abort(); cached = undefined; loaded = []; head = 0; initial = []; record = undefined; weights.clear(); indexById.clear() },
   }
 }

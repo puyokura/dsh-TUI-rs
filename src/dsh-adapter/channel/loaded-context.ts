@@ -4,6 +4,7 @@ import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import { loadBaselineInstructions } from '@deepseek-ai/dsh-agent-instructions'
 import { isModelInvocable, type SkillSummary } from '@deepseek-ai/dsh-skill'
 import { renderContextSections, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import type { AssembleContext, PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
 import type { LoadedContextEntry, LoadedContextFile, LoadedContextSkill, LoadedContextTool } from './types.js'
 import type { ChannelOwner } from './owner.js'
 
@@ -13,6 +14,29 @@ export type SkillRegistry = {
     complete: boolean
   }>
   get(name: string, options?: { scope?: unknown; cwd?: string; signal?: AbortSignal }): Promise<unknown>
+}
+
+interface PromptServiceLike {
+  assemble(context: AssembleContext): Promise<PromptAssembly>
+  refreshContext?(assembly: PromptAssembly, context: AssembleContext): PromptAssembly
+}
+
+interface CachedSnapshot {
+  readonly agent: Agent
+  readonly sequence: number
+  readonly assembly: PromptAssembly
+  readonly sections: readonly LoadedContextEntry[]
+  readonly contexts: readonly LoadedContextEntry[]
+  readonly files: readonly LoadedContextFile[]
+  readonly skills: readonly LoadedContextSkill[]
+  readonly tools: readonly LoadedContextTool[]
+}
+
+function sameContexts(left: readonly LoadedContextEntry[], right: readonly LoadedContextEntry[]): boolean {
+  return left.length === right.length && left.every((entry, index) => {
+    const other = right[index]
+    return other !== undefined && entry.name === other.name && entry.text === other.text
+  })
 }
 
 /** Assembles the loaded-context panel. A result belongs only to its origin Agent. */
@@ -37,13 +61,15 @@ export function createLoadedContextRefresher(
   // agent identity guard session rebinds.
   let sequence = 0
   let lastAgent: Agent | undefined
+  let cached: CachedSnapshot | undefined
   const reset = (): void => { sequence += 1 }
-  const refresh = async (): Promise<void> => {
+  const refresh = async (options?: { readonly reuseAssembly?: boolean }): Promise<void> => {
     if (!deps.owner.current()) return
     const target = deps.agent()
     if (lastAgent !== target) {
       lastAgent = target
       sequence += 1
+      cached = undefined
     }
     const bindingGeneration = deps.bindingGeneration?.()
     const run = ++sequence
@@ -57,10 +83,41 @@ export function createLoadedContextRefresher(
     const files: LoadedContextFile[] = []
     const skills: LoadedContextSkill[] = []
     const tools: LoadedContextTool[] = []
+    let assembly: PromptAssembly | undefined
     try {
-      const systemPrompt = ctx.get('systemPrompt')
+      const systemPrompt = ctx.get('systemPrompt') as PromptServiceLike | undefined
+      // A pre-step refresh only needs the updated runtime-context providers
+      // (e.g. session-environment directories registered by an earlier
+      // pre-step transform). Reuse the accepted sections/tools and refresh
+      // contexts without running the full prompt assembly a second time on
+      // every user send. Providers without refreshContext keep the full path.
+      if (options?.reuseAssembly === true && cached !== undefined && cached.agent === target
+        && cached.sequence === run - 1
+        && systemPrompt !== undefined && typeof systemPrompt.refreshContext === 'function') {
+        try {
+          const refreshed = systemPrompt.refreshContext(cached.assembly, assembleContextFor(target))
+          if (!current()) return
+          const refreshedContexts = renderContextSections(refreshed)
+          if (!current()) return
+          if (sameContexts(refreshedContexts, cached.contexts)) {
+            cached = { ...cached, sequence: run, assembly: refreshed }
+            return
+          }
+          cached = { ...cached, sequence: run, assembly: refreshed, contexts: refreshedContexts }
+          deps.publish({
+            sections: [...cached.sections],
+            contexts: refreshedContexts,
+            files: [...cached.files],
+            skills: [...cached.skills],
+            tools: [...cached.tools],
+          })
+          return
+        } catch {
+          // Fall back to the full assembly below on an older or failing host.
+        }
+      }
       if (systemPrompt !== undefined) {
-        const assembly = await systemPrompt.assemble(assembleContextFor(target))
+        assembly = await systemPrompt.assemble(assembleContextFor(target))
         if (!current()) return
         for (const section of assembly.sections) {
           // One section rendered alone; 0.2.3+ assemblies also carry Session writes,
@@ -97,6 +154,9 @@ export function createLoadedContextRefresher(
       return
     }
     if (!current()) return
+    if (assembly !== undefined) {
+      cached = { agent: target, sequence: run, assembly, sections, contexts, files, skills, tools }
+    }
     deps.publish({ sections, contexts, files, skills, tools })
   }
   return { refresh, reset }

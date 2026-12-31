@@ -70,12 +70,12 @@ export function createLiveTranslator(ctx: ItemContext, settings: SettingsSnapsho
     if (closedTurns.size > 64) closedTurns.delete(closedTurns.values().next().value!)
   }
 
-  const deltaTo = (out: AgentEvent[], kind: 'text' | 'reasoning', textDelta: string, index: number): void => {
+  const deltaTo = (out: AgentEvent[], kind: 'text' | 'reasoning', textDelta: string, index: number, time: number): void => {
     if (textDelta === '' || !ctx.turnOpen) return
     const attempt = ensureAttempt(ctx, out)
     if (kind === 'reasoning') attempt.streamedReasoning += textDelta
     else attempt.streamedText += textDelta
-    out.push({ type: 'assistant.delta', attemptId: attempt.id, index, time: ctx.now(), delta: { kind, text: textDelta } })
+    out.push({ type: 'assistant.delta', attemptId: attempt.id, index, time, delta: { kind, text: textDelta } })
   }
 
   const notification = (method: string, params: Rec): AgentEvent[] => {
@@ -119,7 +119,7 @@ export function createLiveTranslator(ctx: ItemContext, settings: SettingsSnapsho
         if (item === undefined) return out
         const turnId = str(params.turnId)
         if (turnId !== undefined && !ctx.turnOpen) ctx.turnId = turnId
-        const events = itemEvents(item, method === NOTIFY.itemStarted ? 'started' : 'completed', ctx, now)
+        const events = itemEvents(item, method === NOTIFY.itemStarted ? 'started' : 'completed', ctx, now, out)
         // itemEvents may have opened the turn and fixed its number: record the
         // native-id → turn mapping AFTER it ran (a premature record would store
         // the previous turn's number).
@@ -131,26 +131,25 @@ export function createLiveTranslator(ctx: ItemContext, settings: SettingsSnapsho
       }
       case NOTIFY.agentMessageDelta:
       case NOTIFY.planDelta:
-        deltaTo(out, 'text', str(params.delta) ?? '', 1)
+        deltaTo(out, 'text', str(params.delta) ?? '', 1, now)
         return out
       case NOTIFY.reasoningSummaryTextDelta: {
         const itemId = str(params.itemId) ?? ''
         const attempt = ctx.attempt
-        if (attempt !== undefined) attempt.summarized.add(itemId)
-        deltaTo(out, 'reasoning', str(params.delta) ?? '', 0)
+        if (attempt !== undefined) (attempt.summarized ??= new Set()).add(itemId)
+        deltaTo(out, 'reasoning', str(params.delta) ?? '', 0, now)
         return out
       }
       case NOTIFY.reasoningSummaryPartAdded: {
         const attempt = ctx.attempt
-        if (attempt !== undefined && attempt.streamedReasoning !== '' && !attempt.streamedReasoning.endsWith('\n\n')) deltaTo(out, 'reasoning', '\n\n', 0)
+        if (attempt !== undefined && attempt.streamedReasoning !== '' && !attempt.streamedReasoning.endsWith('\n\n')) deltaTo(out, 'reasoning', '\n\n', 0, now)
         return out
       }
       case NOTIFY.reasoningTextDelta: {
         // Raw reasoning shows only for an item that streams no summary.
         const itemId = str(params.itemId) ?? ''
-        if (ctx.attempt?.summarized.has(itemId) === true) return out
-        ctx.attempt?.rawReasoning.add(itemId)
-        deltaTo(out, 'reasoning', str(params.delta) ?? '', 0)
+        if (ctx.attempt?.summarized?.has(itemId) === true) return out
+        deltaTo(out, 'reasoning', str(params.delta) ?? '', 0, now)
         return out
       }
       case NOTIFY.commandOutputDelta:

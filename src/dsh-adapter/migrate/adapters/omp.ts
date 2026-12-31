@@ -31,9 +31,9 @@ function toMillis(iso: unknown): number {
 }
 
 function readOne(path: string): MigrationSession | undefined {
-  let lines: string[]
+  let raw: string
   try {
-    lines = readFileSync(path, 'utf8').split('\n')
+    raw = readFileSync(path, 'utf8')
   } catch {
     return undefined
   }
@@ -46,7 +46,11 @@ function readOne(path: string): MigrationSession | undefined {
   let startedAt = 0
   let title: string | undefined
   const turns: MigrationTurn[] = []
-  for (const line of lines) {
+  for (let start = 0; start <= raw.length;) {
+    const newline = raw.indexOf('\n', start)
+    const end = newline === -1 ? raw.length : newline
+    const line = raw.slice(start, end)
+    start = newline === -1 ? raw.length + 1 : newline + 1
     if (line === '') continue
     let entry: Record<string, unknown>
     try {

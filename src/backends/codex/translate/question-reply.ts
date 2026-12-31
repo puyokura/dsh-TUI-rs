@@ -12,6 +12,11 @@ export interface AsyncQuestionReply {
 
 /** Only complete envelopes are interpreted; ordinary user text stays literal. */
 export function parseQuestionReply(text: string): readonly AsyncQuestionReply[] | undefined {
+  const first = text.charCodeAt(0)
+  if (first > 0x20 && first !== 0x3c && first !== 0x23
+    && first !== 0xa0 && first !== 0x1680 && first !== 0xfeff
+    && !(first >= 0x2000 && first <= 0x200a) && first !== 0x2028 && first !== 0x2029
+    && first !== 0x202f && first !== 0x205f && first !== 0x3000) return undefined
   let body = text.trim()
   if (body.startsWith('# Context from my IDE setup:\n')) {
     const marker = '\n## My request for Codex:\n'

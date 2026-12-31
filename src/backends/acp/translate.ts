@@ -97,12 +97,21 @@ function blockText(block: AcpContentBlock): string {
 }
 
 function toolContentText(content: readonly AcpToolCallContent[] | null | undefined): string {
-  if (content == null) return ''
-  return content.map(item => {
+  if (content == null || content.length === 0) return ''
+  if (content.length === 1) {
+    const item = content[0]!
     if (item.type === 'content') return blockText(item.content)
-    if (item.type === 'diff') return `${item.oldText == null ? 'create' : 'edit'} ${item.path}`
-    return ''
-  }).filter(text => text !== '').join('\n')
+    return item.type === 'diff' ? `${item.oldText == null ? 'create' : 'edit'} ${item.path}` : ''
+  }
+  let out = ''
+  for (const item of content) {
+    const text = item.type === 'content'
+      ? blockText(item.content)
+      : item.type === 'diff' ? `${item.oldText == null ? 'create' : 'edit'} ${item.path}` : ''
+    if (text === '') continue
+    out = out === '' ? text : `${out}\n${text}`
+  }
+  return out
 }
 
 function toolImages(call: AcpToolCallFields): ImageRef[] {
@@ -147,6 +156,8 @@ export class AcpTranslator {
   private userText: string | undefined
   private userImages: ImageRef[] = []
   private readonly tools = new Map<string, OpenTool>()
+  /** Open tools whose wire status is already terminal (awaiting settlement). */
+  private readonly terminalTools = new Set<string>()
   // ACP call ids are session-scoped. Retain only ids across turns so a late
   // duplicate cannot reopen a settled call; release its payload at the boundary.
   private readonly settledTools = new Set<string>()
@@ -198,7 +209,9 @@ export class AcpTranslator {
         const text = blockText(content)
         const image = acpImage(content)
         if (text === '' && image === undefined) return []
-        const events = [...this.settleFinished(), ...this.ensureAttempt()]
+        const events: AgentEvent[] = []
+        if (this.terminalTools.size > 0) events.push(...this.settleFinished())
+        if (this.attempt === undefined || this.afterTool) events.push(...this.ensureAttempt())
         const attempt = this.attempt!
         if (image !== undefined) attempt.images.push(image)
         if (text === '') return events
@@ -360,11 +373,23 @@ export class AcpTranslator {
     if (this.settledTools.has(call.toolCallId)) return []
     const tool = this.tools.get(call.toolCallId)
     if (tool === undefined) return call.status == null ? [] : this.toolCall({ ...call, status: call.status })
-    tool.call = { ...tool.call, ...Object.fromEntries(Object.entries(call).filter(([, value]) => value != null)) }
+    const merged: Record<string, unknown> = { ...tool.call }
+    for (const key in call) {
+      if (!Object.prototype.hasOwnProperty.call(call, key)) continue
+      const value = (call as unknown as Record<string, unknown>)[key]
+      if (value !== null && value !== undefined) merged[key] = value
+    }
+    tool.call = merged as unknown as AcpToolCallFields
+    if (isTerminal(tool.call)) this.terminalTools.add(call.toolCallId)
+    else this.terminalTools.delete(call.toolCallId)
     // The wire replaces content, whereas tool.output only appends. Send
     // actual growth once; non-prefix replacements wait for the final result.
     const text = toolContentText(tool.call.content)
-    const appended = text.startsWith(tool.output) ? text.slice(tool.output.length) : ''
+    // Comparing a sliced prefix is much faster than startsWith on the long
+    // fresh strings parsed from cumulative tool updates.
+    const appended = text.length >= tool.output.length && text.slice(0, tool.output.length) === tool.output
+      ? text.slice(tool.output.length)
+      : ''
     if (appended !== '') tool.output = text
     const events: AgentEvent[] = appended === '' ? [] : [{ type: 'tool.output', callId: call.toolCallId, text: appended, time: now() }]
     // Raw output alone may still be followed by the formatted content (pi-acp).
@@ -373,6 +398,7 @@ export class AcpTranslator {
     if (this.live && !tool.todo && isTerminal(tool.call) && (tool.call.content?.length ?? 0) > 0) {
       events.push(...this.settle(call.toolCallId, tool, { kind: 'completed' }))
       this.tools.delete(call.toolCallId)
+      this.terminalTools.delete(call.toolCallId)
     }
     return events
   }
@@ -380,11 +406,15 @@ export class AcpTranslator {
   /** Terminal tools still waiting for late content settle once the agent moves on. */
   private settleFinished(): AgentEvent[] {
     const events: AgentEvent[] = []
+    if (this.terminalTools.size === 0) return events
+    // Settle in tool-call order (Map insertion order), matching prior behavior
+    // regardless of the order terminal updates arrived.
     for (const [callId, tool] of this.tools) {
       if (!isTerminal(tool.call)) continue
       events.push(...this.settle(callId, tool, { kind: 'completed' }))
       this.tools.delete(callId)
     }
+    this.terminalTools.clear()
     return events
   }
 
@@ -395,6 +425,7 @@ export class AcpTranslator {
     const structured = toolStructured(call)
     const images = toolImages(call)
     this.settledTools.add(callId)
+    this.terminalTools.delete(callId)
     const result: AgentEvent = {
       type: 'tool.result', seq: ++this.seq, turn: this.turn, step: tool.step, callId, isError, time: now(),
       content: text === '' ? [] : [{ type: 'text', text }], text,
@@ -412,6 +443,7 @@ export class AcpTranslator {
     const events = this.settleAttempt()
     for (const [callId, tool] of this.tools) events.push(...this.settle(callId, tool, reason))
     this.tools.clear()
+    this.terminalTools.clear()
     if (this.step > 0) events.push({ type: 'step.end', turn: this.turn, step: this.step })
     this.step = 0
     this.turnOpen = false

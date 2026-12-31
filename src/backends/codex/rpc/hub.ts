@@ -198,12 +198,16 @@ export function createCodexHub(settings: HubSettings, deps: CodexHubDeps = {}): 
   }
 
   const sinkOf = (threadId: string | undefined): ThreadSink | undefined => {
-    const seen = new Set<string>()
-    while (threadId !== undefined && !seen.has(threadId)) {
-      const sink = sinks.get(threadId)
+    if (threadId === undefined) return undefined
+    const direct = sinks.get(threadId)
+    if (direct !== undefined) return direct
+    const seen = new Set<string>([threadId])
+    let current = routes.get(threadId) ?? parents.get(threadId)
+    while (current !== undefined && !seen.has(current)) {
+      const sink = sinks.get(current)
       if (sink !== undefined) return sink
-      seen.add(threadId)
-      threadId = routes.get(threadId) ?? parents.get(threadId)
+      seen.add(current)
+      current = routes.get(current) ?? parents.get(current)
     }
     return undefined
   }
@@ -214,6 +218,14 @@ export function createCodexHub(settings: HubSettings, deps: CodexHubDeps = {}): 
       } catch (error) {
         debug(`codex hub: sink callback threw (${errorText(error)})`)
       }
+    }
+  }
+
+  const notify = (sink: ThreadSink, method: string, params: Rec): void => {
+    try {
+      sink.notification(method, params)
+    } catch (error) {
+      debug(`codex hub: sink callback threw (${errorText(error)})`)
     }
   }
 
@@ -365,6 +377,10 @@ export function createCodexHub(settings: HubSettings, deps: CodexHubDeps = {}): 
     }
     const threadId = threadOf(params)
     if (threadId !== undefined) {
+      if (!buffered.has(threadId)) {
+        const sink = sinkOf(threadId)
+        if (sink !== undefined) { notify(sink, method, params); return }
+      }
       routeMessage(threadId, { kind: 'notification', method, params })
       return
     }
