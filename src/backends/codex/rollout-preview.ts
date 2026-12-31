@@ -3,7 +3,7 @@
  * CoreTurnItem -> ThreadItemPayload. Unsupported identity-bearing records
  * make the preview unavailable; they never trigger a runtime fallback. */
 import { createReadStream } from 'node:fs'
-import { readdir } from 'node:fs/promises'
+import { readFile, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -38,6 +38,12 @@ async function filesIn(dir: string): Promise<string[]> {
 /** Read only the first record while finding the canonical ID. A reverted
  * thread's physical filename need not contain that ID. */
 async function readText(path: string, first = false): Promise<string | undefined> {
+  if (!first && !path.endsWith('.zst')) {
+    const limit = 64 * 1024 * 1024
+    const info = await stat(path)
+    if (info.size > limit) return undefined
+    return readFile(path, 'utf8')
+  }
   const input = createReadStream(path)
   const stream = path.endsWith('.zst') ? input.pipe(createZstdDecompress()) : input
   const fail = (error: Error): void => { stream.destroy(error) }
@@ -312,5 +318,5 @@ export async function codexRolloutPreview(sessionId: string, limit: number, home
   })
   if (invalid || badLines > 0 || builder === undefined || cwd === undefined) return undefined
   const turns = builder.finish()
-  return turns === undefined ? undefined : sessionPreview(replayTurns(turns, createItemContext({ cwd })), limit, false)
+  return turns === undefined ? undefined : sessionPreview(replayTurns(turns, createItemContext({ cwd, trackAnchors: false })), limit, false)
 }

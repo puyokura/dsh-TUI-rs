@@ -60,6 +60,8 @@ export interface ItemContextOptions {
   /** Where the numbering continues (a live translator after a replay). */
   readonly start?: { readonly turn: number; readonly seq: number }
   readonly model?: string
+  /** Keep user-message anchors for live fork/rewind lookup (previews skip it). */
+  readonly trackAnchors?: boolean
 }
 
 /** The translator state live and replay share (and hand over). */
@@ -80,6 +82,7 @@ export interface ItemContext {
   readonly openTools: Map<string, OpenTool>
   /** User-message anchor → native turn id (fork / rewind). */
   readonly anchorTurns: Map<string, string>
+  readonly trackAnchors: boolean
   /** Insertion-ordered anchor keys for bounded eviction (grows to MAX_ANCHORS). */
   readonly anchorOrder: string[]
   /** Next slot in the anchor ring. */
@@ -117,6 +120,7 @@ export function createItemContext(options: ItemContextOptions): ItemContext {
     attempt: undefined,
     openTools: new Map(),
     anchorTurns: new Map(),
+    trackAnchors: options.trackAnchors ?? true,
     anchorOrder: [],
     anchorOrderPos: 0,
     compactRequested: false,
@@ -345,7 +349,7 @@ export function itemEvents(item: Rec, phase: 'started' | 'completed', ctx: ItemC
       if (phase !== 'started') return out
       const { text, blocks, images } = userContent(item.content, id, ctx.cwd)
       const clientId = str(item.clientId)
-      rememberAnchor(ctx, id)
+      if (ctx.trackAnchors) rememberAnchor(ctx, id)
       const output = BASH_OUTPUT.exec(text)
       const event: Mutable<AgentEventOf<'user.message'>> = {
         type: 'user.message',
